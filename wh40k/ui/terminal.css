@@ -1,0 +1,174 @@
+/* =====================================================================================================
+   Shared layout (both modes)
+   ===================================================================================================== */
+.wh-header h1 { margin-bottom: 0.2em; }
+.wh-status { font-size: 0.9em; opacity: 0.9; }
+.wh-answer-numbers, .wh-calc-summary { font-variant-numeric: tabular-nums; }
+/* Calculator lines in chat answers wrap instead of scrolling sideways */
+.wh-chat pre, .wh-chat pre code { white-space: pre-wrap !important; word-break: break-word; }
+.wh-only-terminal { display: none !important; }
+body.wh-terminal .wh-only-terminal { display: block !important; }
+body.wh-terminal .wh-only-plain { display: none !important; }
+
+/* =====================================================================================================
+   Terminal mode - only active while <body> has the class "wh-terminal".
+   Palette: phosphor green on near-black, amber for headers and warnings. Text stays high-contrast;
+   effects (glow, scanlines) are kept subtle so answers and numbers remain easy to read.
+   ===================================================================================================== */
+body.wh-terminal {
+  --wh-bg: #030805;
+  --wh-panel: #07130b;
+  --wh-panel-2: #0b1d11;
+  --wh-green: #39ff7a;
+  --wh-text: #c9ffd6;
+  --wh-dim: #7fbf93;
+  --wh-amber: #ffb43a;
+  --wh-border: #1d6a39;
+  --wh-red: #ff5c5c;
+  background: var(--wh-bg) !important;
+}
+
+/* Re-point Gradio's theme variables inside the app */
+body.wh-terminal .gradio-container,
+body.wh-terminal gradio-app {
+  --body-background-fill: var(--wh-bg);
+  --background-fill-primary: var(--wh-panel);
+  --background-fill-secondary: var(--wh-panel-2);
+  --block-background-fill: var(--wh-panel);
+  --block-border-color: var(--wh-border);
+  --block-label-background-fill: var(--wh-panel-2);
+  --block-label-text-color: var(--wh-amber);
+  --block-title-text-color: var(--wh-amber);
+  --block-info-text-color: var(--wh-dim);
+  --body-text-color: var(--wh-text);
+  --body-text-color-subdued: var(--wh-dim);
+  --border-color-primary: var(--wh-border);
+  --border-color-accent: var(--wh-green);
+  --color-accent: var(--wh-green);
+  --color-accent-soft: #0f3a1f;
+  --link-text-color: var(--wh-amber);
+  --link-text-color-hover: #ffd27a;
+  --input-background-fill: #020603;
+  --input-background-fill-focus: #04100a;
+  --input-border-color: var(--wh-border);
+  --input-border-color-focus: var(--wh-green);
+  --input-placeholder-color: #4f8a62;
+  --button-primary-background-fill: #0f4a26;
+  --button-primary-background-fill-hover: #17693a;
+  --button-primary-text-color: var(--wh-green);
+  --button-primary-border-color: var(--wh-green);
+  --button-secondary-background-fill: var(--wh-panel-2);
+  --button-secondary-background-fill-hover: #123020;
+  --button-secondary-text-color: var(--wh-text);
+  --button-secondary-border-color: var(--wh-border);
+  --checkbox-background-color: #020603;
+  --checkbox-background-color-selected: var(--wh-green);
+  --checkbox-border-color: var(--wh-border);
+  --checkbox-label-background-fill: var(--wh-panel-2);
+  --checkbox-label-background-fill-selected: #0f3a1f;
+  --checkbox-label-text-color: var(--wh-text);
+  --table-even-background-fill: var(--wh-panel);
+  --table-odd-background-fill: var(--wh-panel-2);
+  --table-border-color: var(--wh-border);
+  --code-background-fill: #020603;
+  --table-row-focus: #0f3a1f;               /* selected table row: dark green instead of the default light grey */
+  --font: 'Share Tech Mono', Consolas, 'Courier New', monospace;
+  --font-mono: 'Share Tech Mono', Consolas, 'Courier New', monospace;
+  --radius-sm: 0px; --radius-md: 0px; --radius-lg: 2px; --radius-xl: 2px;
+  background: var(--wh-bg) !important;
+  color: var(--wh-text);
+}
+
+/* Headings: VT323 display font, amber with a soft glow */
+body.wh-terminal .wh-header h1,
+body.wh-terminal .wh-panel-title,
+body.wh-terminal .tab-container button {
+  font-family: 'VT323', 'Share Tech Mono', Consolas, monospace !important;
+  letter-spacing: 0.08em;
+}
+body.wh-terminal .wh-header h1 {
+  color: var(--wh-amber);
+  font-size: 2.4em;
+  text-shadow: 0 0 6px rgba(255, 180, 58, 0.55), 0 0 18px rgba(255, 180, 58, 0.18);
+}
+body.wh-terminal .wh-header p,
+body.wh-terminal .wh-status { color: var(--wh-dim); }
+body.wh-terminal .wh-panel-title { color: var(--wh-amber); font-size: 1.35em; text-transform: uppercase; }
+
+/* Tabs */
+body.wh-terminal .tab-container button { font-size: 1.25em; color: var(--wh-dim); }
+body.wh-terminal .tab-container button.selected { color: var(--wh-green); text-shadow: 0 0 6px rgba(57,255,122,.5); }
+
+/* Data-slate frames: thin green border with bright corner brackets */
+body.wh-terminal .wh-frame {
+  position: relative;
+  border: 1px solid var(--wh-border) !important;
+  box-shadow: inset 0 0 18px rgba(57, 255, 122, 0.06);
+}
+body.wh-terminal .wh-frame::before,
+body.wh-terminal .wh-frame::after {
+  content: ""; position: absolute; width: 14px; height: 14px; pointer-events: none;
+  border-color: var(--wh-green); border-style: solid;
+}
+/* Brackets sit just inside the frame: placing them outside (-1px) made Gradio blocks show scrollbars */
+body.wh-terminal .wh-frame::before { top: 0; left: 0; border-width: 2px 0 0 2px; }
+body.wh-terminal .wh-frame::after { bottom: 0; right: 0; border-width: 0 2px 2px 0; }
+
+/* Dark scrollbars to match */
+body.wh-terminal * { scrollbar-color: #1d6a39 #030805; scrollbar-width: thin; }
+body.wh-terminal ::-webkit-scrollbar { width: 9px; height: 9px; }
+body.wh-terminal ::-webkit-scrollbar-track { background: #030805; }
+body.wh-terminal ::-webkit-scrollbar-thumb { background: #1d6a39; border: 2px solid #030805; }
+body.wh-terminal ::-webkit-scrollbar-corner { background: #030805; }
+
+/* Chat: readable answer text, light glow only on the assistant's text */
+body.wh-terminal .wh-chat .message,
+body.wh-terminal .wh-chat .message * { font-family: 'Share Tech Mono', Consolas, monospace; }
+body.wh-terminal .wh-chat .bot { text-shadow: 0 0 2px rgba(57, 255, 122, 0.25); }
+body.wh-terminal .wh-chat .user { color: var(--wh-amber); }
+body.wh-terminal .wh-chat strong { color: #ffffff; }
+
+/* Buttons */
+body.wh-terminal button.primary {
+  text-transform: uppercase; letter-spacing: 0.1em;
+  box-shadow: 0 0 10px rgba(57, 255, 122, 0.25);
+}
+
+/* Scanlines over the whole page: subtle, never intercepts clicks */
+body.wh-terminal::before {
+  content: ""; position: fixed; inset: 0; z-index: 9999; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px,
+                                        rgba(0,0,0,0.18) 3px, rgba(0,0,0,0) 4px);
+}
+/* Faint vignette */
+body.wh-terminal::after {
+  content: ""; position: fixed; inset: 0; z-index: 9998; pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0) 60%, rgba(0,0,0,0.45) 100%);
+}
+
+/* Boot sequence: lines appear one after another when the page loads (terminal only) */
+body.wh-terminal .wh-boot { font-family: 'Share Tech Mono', Consolas, monospace; color: var(--wh-dim); font-size: 0.9em; }
+body.wh-terminal .wh-boot div { opacity: 0; animation: wh-boot-line 0.01s forwards; }
+body.wh-terminal .wh-boot div:nth-child(1) { animation-delay: 0.15s; }
+body.wh-terminal .wh-boot div:nth-child(2) { animation-delay: 0.45s; }
+body.wh-terminal .wh-boot div:nth-child(3) { animation-delay: 0.75s; }
+body.wh-terminal .wh-boot div:nth-child(4) { animation-delay: 1.05s; }
+body.wh-terminal .wh-boot div:nth-child(5) { animation-delay: 1.45s; color: var(--wh-amber); }
+@keyframes wh-boot-line { to { opacity: 1; } }
+
+/* Blinking cursor after the subtitle */
+body.wh-terminal .wh-cursor::after {
+  content: "_"; margin-left: 2px; color: var(--wh-green);
+  animation: wh-blink 1.1s steps(1) infinite;
+}
+@keyframes wh-blink { 50% { opacity: 0; } }
+
+/* Warnings / errors stay clearly visible */
+body.wh-terminal .wh-warning { color: var(--wh-amber); border-left: 3px solid var(--wh-amber); padding-left: 8px; }
+.wh-warning { border-left: 3px solid #d97706; padding-left: 8px; }
+
+/* Respect users who ask for less motion */
+@media (prefers-reduced-motion: reduce) {
+  body.wh-terminal .wh-boot div { animation: none; opacity: 1; }
+  body.wh-terminal .wh-cursor::after { animation: none; }
+}

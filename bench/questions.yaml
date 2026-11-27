@@ -1,0 +1,193 @@
+# Benchmark questions for the WH40K rules assistant.
+#
+# Every expected answer below was checked against the source data or rules text (not against model output).
+# Add your own cases at the end. Fields:
+#   id                unique short name
+#   category          lookup | sql | rules | scenario   (used for filtering and per-category scores)
+#   question          exactly what is asked
+#   expected          the correct answer in words (for humans reading the report; not graded)
+#   must_include      list of regexes (case-insensitive) that must ALL appear in the answer.
+#                     An item can itself be a list: then ANY ONE of those regexes is enough.
+#   must_not_include  list of regexes that must NOT appear (typical wrong answers)
+#   expect_number     {pattern: regex with one group, value: number, tolerance: number}
+#                     checked against the whole answer text (incl. the appended calculator output)
+#   expect_tools      tool names that must have been called at least once
+#
+# Regex tips: \b = word boundary, \s* = optional spaces, (?:a|b) = a or b. Use single quotes in YAML.
+
+# ------------------------------------------------------------------ lookups
+- id: hive-tyrant-stats
+  category: lookup
+  question: What are the Toughness, Save and points cost of a Hive Tyrant?
+  expected: T10, Sv 2+, 4+ invulnerable save, 195 points.
+  must_include: ['\b(?:T\s*=?\s*|toughness\D{0,15})10\b', '2\+', '\b195\b']
+  must_not_include: ['toughness (?:of )?(?:9|11|12)\b']
+
+- id: hive-tyrant-invuln
+  category: lookup
+  question: Does a Hive Tyrant have an invulnerable save?
+  expected: Yes, 4+.
+  must_include: ['4\+']
+  must_not_include: ['(?:does not|doesn.t) have an invulnerable', 'no invulnerable save']
+
+- id: intercessor-points
+  category: lookup
+  question: How many points does a 10-model Intercessor Squad cost?
+  expected: 170 points (5 models are 85).
+  must_include: ['\b170\b']
+
+- id: battle-cannon-profile
+  category: lookup
+  question: What is the profile of the Leman Russ battle cannon?
+  expected: 48", A D6+3, BS 4+, S10, AP-1, D3, [BLAST].
+  must_include: ['48', 'D6\s*\+\s*3', '(?:BS\s*:?\s*4\b|4\+)', '(?:\bS\s*:?\s*=?\s*|strength\D{0,12})10\b',
+                 '(?:\bAP\b|armou?r penetration)[^,\n\d]{0,30}-1', 'blast']
+  must_not_include: ['3\s*d6']   # seen: "D6+3 means you roll 3d6 and add 3"
+
+- id: synapse
+  category: lookup
+  question: What does the Tyranids Synapse ability do?
+  expected: Within 6" of a friendly Synapse model, Tyranids units take Battle-shock tests on 3D6 and add 1 to the Strength of melee attacks.
+  must_include: ['6"|6 inch|6-inch', '3D6', ['\+1 (?:to )?(?:the )?strength', 'add 1 to the strength', 'strength[^.]{0,40}(?:\+1|by 1|increased)']]
+
+- id: krieg-leaders
+  category: lookup
+  question: Which units can lead a Death Korps of Krieg unit?
+  expected: Includes Krieg Command Squad, Commissar, Lord Solar Leontus, Ministorum Priest, Primaris Psyker, Tech-Priest Enginseer (and others).
+  must_include: ['Krieg Command Squad', 'Commissar', 'Enginseer']
+
+- id: detachment-rule
+  category: lookup
+  question: What is the detachment rule of the Gladius Task Force?
+  expected: Codex Discipline - you can select one combat doctrine one additional time per battle.
+  must_include: ['Codex Discipline', 'doctrine']
+  must_not_include: ['(?:no|not find|couldn.t find|cannot find)[^.]{0,40}(?:detachment|matching)', 'might be a custom']
+  expect_tools: [get_detachment]
+
+- id: detachment-enhancements
+  category: lookup
+  question: Which enhancements can a Gladius Task Force army take, and how many points do they cost?
+  expected: Adept of the Codex 20, Artificer Armour 15, Laurels of Triumph 20, Standard of the Emperor Ascendant 25.
+  must_include: ['Adept of the Codex', 'Artificer Armour', 'Laurels of Triumph', 'Standard of the Emperor Ascendant',
+                 '\b25\b', '\b15\b']
+  # seen 2026-11-16: the model said Ancient Exhortation grants [Lance] (it's +1 A; Lance is the Might of Angels stratagem)
+  must_not_include: ['Ancient Exhortation[^\n]{0,160}Lance']
+
+- id: detachment-stratagems
+  category: lookup
+  question: List the stratagems of the Gladius Task Force detachment.
+  expected: A Worthy Death, Adaptive Strategy, Armour of Contempt, Might of Angels, Responsive Tactics, Storm of Devastation (all 1CP).
+  must_include: ['worthy death', 'adaptive strategy', 'armou?r of contempt', 'might of angels', 'responsive tactics',
+                 'storm of devastation']
+
+# ------------------------------------------------------------------ database queries
+- id: necron-t12
+  category: sql
+  question: Which Necron units have a Toughness of 12 or more?
+  expected: Monolith, Obelisk, Tomb Citadel Walls (T13); Tesseract Vault, Gauss Pylon, Seraptek Heavy Construct (T12).
+  must_include: ['Monolith', 'Obelisk', 'Tesseract Vault', 'Gauss Pylon', 'Seraptek']
+  must_not_include: ['Necron Warriors', 'Immortals', 'Lychguard']
+
+# ------------------------------------------------------------------ core rules
+- id: core-cp
+  category: rules
+  question: How many Command Points does each player gain in the Command phase?
+  expected: 1CP each (Gain Core CP step, 08.02).
+  must_include: [['\b1\s*(?:CP|command point)', '\bone\s*(?:CP|command point)']]
+  must_not_include: ['\b2\s*CP', '\btwo command points']
+
+- id: wound-double-strength
+  category: rules
+  question: If my weapon's Strength is exactly double the target's Toughness, what do I need to roll to wound?
+  expected: 2+ (05.02).
+  must_include: ['2\+']
+  must_not_include: ['need(?:s)? (?:a )?3\+', 'need(?:s)? (?:a )?4\+']
+
+- id: same-stratagem-twice
+  category: rules
+  question: Can I use the same stratagem twice in the same phase?
+  expected: No - each player cannot use the same stratagem more than once in the same phase (15.01), unless a rule names that stratagem and says otherwise (Rules Updates).
+  must_include: [['\bno\b', 'cannot', "can't"], '15\.01']
+
+- id: rules-update-targeting
+  category: rules
+  question: What does the Rules Updates document change about stratagems that stop a unit being targeted by ranged attacks unless the attacker is within 12"?
+  expected: The 12" becomes 18" - the unit can only be targeted if the attacking model is within 18".
+  must_include: ['18']
+
+- id: twin-linked
+  category: rules
+  question: What does the [TWIN-LINKED] weapon ability do?
+  expected: You can re-roll the wound roll (any wound roll, not just 1s) - 24.38.
+  must_include: ['re-?roll', 'wound']
+  must_not_include: ['wound rolls? of (?:a )?1', 're-?roll(?:s|ing)? (?:the |a |any |failed )?hit']
+
+- id: cover-effect
+  category: rules
+  question: How does the benefit of cover affect a ranged attack in this edition?
+  expected: It worsens the BS characteristic of that attack by 1 (13.08) - it does not add 1 to the save.
+  must_include: [['\bBS\b', 'ballistic skill'], ['worsen', '-1', 'by 1', 'subtract']]
+  must_not_include: ['\+1 to (?:the |your |its )?(?:armou?r )?sav', 'add 1 to (?:the |your )?sav']
+
+- id: devastating-intercessors
+  category: rules
+  question: A Devastating Wounds weapon with Damage 3 scores a critical wound against an Intercessor Squad. How many Intercessors can that one attack destroy?
+  expected: At most one - mortal wounds from [DEVASTATING WOUNDS] can damage a maximum of one model per critical wound; the extra mortal wound is lost (24.10).
+  must_include: [['\bone\b', '\b1\b'], ['lost', 'maximum', 'at most', 'only one']]
+  must_not_include: ['\btwo (?:intercessors|models)\b', '\b1\.5\b']
+
+- id: attached-starting-strength
+  category: rules
+  question: What is the Starting Strength of a 10-model Intercessor Squad led by a Captain?
+  expected: 11 - an attached unit's Starting Strength counts every model in it at the start of the first battle round.
+  must_include: ['\b11\b']
+  must_not_include: ['starting strength (?:is|of|would be) 10\b']
+
+- id: attached-toughness
+  category: rules
+  question: When attacking an attached unit, whose Toughness is used for wound rolls?
+  expected: The highest T among the bodyguard models (or of the leaders if only they remain) - 19.02.
+  must_include: ['bodyguard', 'highest']
+
+- id: krieg-revive
+  category: rules
+  question: A 20-man unit of Death Korps of Krieg, with an attached Krieg Command Squad, suffers 10 wounds. At the start of the player's turn, how many models will be revived?
+  expected: >
+    Starting Strength is 26 (20 + 6), so 16 remaining is below Starting Strength. Ten 1-wound non-CHARACTER models die.
+    The Death Korps Medi-pack is optional wargear: none = 0; one = up to D3; two (allowed in a 20-model unit) = up to D3+1.
+    Only Death Korps Troopers can be returned. The Command Squad has no revive ability.
+  must_include: ['\b26\b', 'D3\s*\+\s*1', 'trooper', ['optional', 'if (?:the unit|it|you) (?:has|have|is equipped|takes)', 'equipped with', 'without']]
+  must_not_include: ['\b0 models (?:will be|are|would be) revived', 'not below (?:its )?starting strength', 'starting strength (?:is|of) 20\b']
+
+# ------------------------------------------------------------------ attack scenarios (numbers from the calculator)
+- id: scenario-leman-russ
+  category: scenario
+  question: A Leman Russ Battle Tank fires on a 5-man squad of Intercessors. Describe the outcome.
+  expected: About 2.2 models destroyed on average (Armoured Spearhead re-rolls hit rolls of 1).
+  expect_number: {pattern: 'on average ([\d.]+) of 5', value: 2.20, tolerance: 0.1}
+  expect_tools: [calculate_attack]
+
+- id: scenario-termagants
+  category: scenario
+  question: 10 Intercessors shoot a unit of 20 Termagants that is 10 inches away. How many Termagants die?
+  expected: About 11 (Bolt Rifles on Saturation, Rapid Fire at half range).
+  expect_number: {pattern: 'on average ([\d.]+) of 20', value: 11.08, tolerance: 0.3}
+  expect_tools: [calculate_attack]
+
+- id: scenario-warboss-charge
+  category: scenario
+  question: A Warboss charges into 5 Intercessors and fights. What happens?
+  expected: About 3.8 destroyed on average, 38% chance to wipe the squad (Might Is Right +3 A +2 S on the charge).
+  expect_number: {pattern: 'on average ([\d.]+) of 5', value: 3.78, tolerance: 0.1}
+  must_include: ['Might Is Right']
+  expect_tools: [calculate_attack]
+
+- id: scenario-objective
+  category: scenario
+  question: A Leman Russ Battle Tank shoots 5 Intercessors who are standing on an objective marker the tank's army does not control. How many Intercessors die?
+  expected: About 2.8 on average - Armoured Spearhead's full hit re-roll applies on the objective.
+  expect_number: {pattern: 'on average ([\d.]+) of 5', value: 2.82, tolerance: 0.1}
+  expect_tools: [calculate_attack]
+
+# ------------------------------------------------------------------ your own questions
+# Copy a case above and edit it. Check every expected answer against the datasheet / rules yourself.

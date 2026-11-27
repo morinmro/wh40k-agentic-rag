@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Source data and everything built from it. The rules PDFs are Games Workshop copyright and the CSVs
+# are a third-party export; the processed files (rules text chunks, embeddings, SQLite DB) contain the same
+# material. None of it may be committed - see README "Setup" for where to put your own copies.
+data/
+rules/
+
+# Benchmark run outputs (full answers quoting rules/datasheet text; regenerate with bench/run.py)
+bench/results/
+
+# Editor / OS clutter
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
