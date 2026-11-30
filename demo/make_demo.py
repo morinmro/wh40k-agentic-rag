@@ -54,8 +54,8 @@ UNITS = [
          options=["For every 10 models in this unit, up to 2 Line Troopers can each have their pulse carbine "
                   "replaced with one of the following*:\n- 1 fusion gun\n- 1 scatter launcher\n- 1 plasma caster",
                   "Any number of Line Sergeants can each have their service pistol replaced with 1 plasma caster.",
-                  "* You cannot select the same weapon more than once per unit unless it contains 20 models, in "
-                  "which case you cannot select the same weapon more than twice per unit."]),
+                  "* Taking the same weapon more than once per unit unless it contains 20 models is not allowed; "
+                  "a 20-model squad can take each weapon at most twice."]),
     dict(id="900000002", name="Warden Captain", faction=IW, role="Character",
          legend="A veteran officer who directs the fire of the squad around them.",
          loadout="This model is equipped with: master-crafted pistol; power sabre.",
@@ -86,8 +86,8 @@ UNITS = [
     dict(id="900000004", name="Bastion Tank", faction=IW, role="Vehicle",
          legend="A slab-sided battle tank built to anchor a defensive line.",
          loadout="This model is equipped with: bastion cannon; lance cannon; armoured tracks.",
-         damaged_w="1-5", damaged_description="While this model has 1-5 wounds remaining, each time this model "
-                                              "makes an attack, subtract 1 from the Hit roll.",
+         damaged_w="1-5", damaged_description="With 1-5 wounds left, this tank's crew is shaken: its attacks get "
+                                              "-1 to their Hit rolls.",
          models=[("Bastion Tank", '10"', "11", "2+", "-", "13", "7+", "3")],
          weapons=[("Bastion cannon", "blast", "48", "D6+3", "4", "10", "-1", "3"),
                   ("Lance cannon", "", "48", "1", "4", "12", "-3", "D6+1"),
