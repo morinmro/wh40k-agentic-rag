@@ -362,4 +362,6 @@ answer must contain, and the specific wrong answer you have seen it give.
 
 The code in this repository is released under the [MIT License](LICENSE). The licence covers only this project's
 own code and documentation. It grants no rights to Games Workshop's rules, datasheets, names or other intellectual
-property, or to any third-party unit data, which you must obtain and use under its own terms.
+property, or to any third-party unit data, which you must obtain and use under its own terms. Dependencies keep
+their own licences: notably PyMuPDF, used to read the PDFs, is AGPL-3.0 (or commercial), which matters if you
+distribute or host a product built on this code.
