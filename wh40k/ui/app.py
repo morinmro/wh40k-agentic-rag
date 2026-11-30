@@ -264,7 +264,7 @@ def _calculate(mode, *form, keep_abilities=False):
 def build() -> gr.Blocks:
     _LABELS.clear()
     mode0 = TERMINAL
-    with gr.Blocks(title="WH40K Rules Assistant", fill_width=True) as demo:
+    with gr.Blocks(title="WH40K Agentic RAG Rules Assistant", fill_width=True) as demo:
         bot_state = gr.State(None)
         with gr.Row(equal_height=False):
             with gr.Column(scale=5):

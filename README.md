@@ -1,8 +1,9 @@
-# WH40K 11th Edition Rules Assistant
+# WH40K Agentic RAG Rules Assistant
 
-A retrieval-augmented rules assistant for a tabletop wargame, running entirely on a local 9B model. Ask a rules
-question in plain English and it searches a rulebook PDF and a unit database, calls a dice simulator for combat
-questions, and answers with citations to the exact rule sections it used.
+An agentic RAG system for Warhammer 40,000 (11th edition) rules questions: a local LLM in a tool-calling loop
+that retrieves from a rulebook (hybrid search over section-level chunks) and a SQL database of unit data, and hands
+combat maths to a deterministic dice simulator. Ask in plain English; answers cite the exact rule sections used,
+and everything runs locally on a 9B model.
 
 > **Unofficial fan project.** This tool is not affiliated with, endorsed by or sponsored by Games Workshop.
 > Warhammer, Warhammer 40,000, 40K and the names of factions, units and rules are trademarks of Games Workshop
