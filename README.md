@@ -1,13 +1,113 @@
 # WH40K 11th Edition Rules Assistant
 
-Ask Warhammer 40,000 (11th edition) rules questions in plain English and get answers grounded in
-the Core Rules, the Universal Rules Updates and a CSV export of the unit datasheets, all running locally
-through Ollama.
+A retrieval-augmented rules assistant for a tabletop wargame, running entirely on a local 9B model. Ask a rules
+question in plain English and it searches a rulebook PDF and a unit database, calls a dice simulator for combat
+questions, and answers with citations to the exact rule sections it used.
 
 > **Unofficial fan project.** This tool is not affiliated with, endorsed by or sponsored by Games Workshop.
 > Warhammer, Warhammer 40,000, 40K and the names of factions, units and rules are trademarks of Games Workshop
 > Limited. **No rules text or datasheet content is included in this repository.** You supply your own copies of
-> the rules and unit data (see [Setup](#setup)), and they stay on your computer.
+> the rules and unit data (see [Setup](#setup)), and they stay on your computer. To try it without them, use the
+> invented [demo dataset](#try-it-with-the-demo-data); the screenshots below use it.
+
+![A rules question answered with citations to the sections it used](docs/img/chat-rules.png)
+
+## Highlights
+
+- **Retrieval over structure, not fixed-size chunks.** The rulebook PDF is split into its numbered sections by
+  reading the heading fonts, so every chunk is a whole rule that can be cited as "(Core Rules 05.02)". Search is
+  hybrid: embeddings (`nomic-embed-text`) plus keyword and title overlap, explicit section references and a
+  preference for the rules update over the base rules.
+- **Agentic, not single-shot.** The model works in a tool-calling loop over two sources: the rules index and a
+  SQLite database of datasheets, with lookups for units, detachments, stratagems, abilities and read-only SQL.
+  Rules definitions of tricky terms ("below Starting Strength", "attached unit") are attached automatically.
+- **Arithmetic is never left to the LLM.** Combat questions go to a Monte-Carlo dice engine that applies the
+  attack sequence, weapon abilities and the units' own abilities, which an interpreter reads from the datasheet
+  text. Its exact figures are appended to the answer word for word.
+- **Measured.** An end-to-end benchmark grades answers with regex checks written from the source material, and a
+  separate retrieval benchmark scores the retriever alone (hit@1, recall@5, MRR) with an ablation of its
+  parts. [Results below](#results).
+- **Runs anywhere you have Ollama.** Gradio GUI with chat and a standalone attack calculator, a CLI, and a
+  self-contained demo dataset so the whole pipeline can be built and tested without the real data.
+
+```mermaid
+flowchart LR
+    PDF["Rules PDFs"] -->|"font-aware section splitter"| IDX[("Rules index<br>section chunks + embeddings")]
+    CSV["Datasheet CSVs"] -->|"build_db"| DB[("SQLite<br>units, weapons, abilities, points")]
+    Q["Question"] --> PRE["Pre-fetch: hybrid search,<br>term definitions, unit names"]
+    PRE --> LLM["qwen3.5:9b on Ollama<br>tool-calling loop"]
+    LLM -->|"search_rules, get_rule_section"| IDX
+    LLM -->|"get_unit_datasheet, get_detachment,<br>search_stratagems, query_database"| DB
+    LLM -->|"calculate_attack"| CALC["Dice engine + ability interpreter"]
+    CALC --> DB
+    LLM --> ANS["Answer with citations<br>+ exact calculator figures"]
+```
+
+## Results
+
+Model `qwen3.5:9b`, 16k context, on a consumer GPU (88% of the model in VRAM), real rulebook and datasheets.
+
+**End-to-end answers** (`bench/run.py`, 24 questions; a question passes only if every check passes):
+
+| Category | What it tests | Passed | Check score | Median time |
+|---|---|---|---|---|
+| lookup | stats, points, profiles, leaders, detachments | 9/9 | 100% | 36 s |
+| rules | core rules, rules updates, multi-step rules reasoning | 8/10 | 95% | 27 s |
+| scenario | "X shoots/fights Y" through the attack calculator | 4/4 | 100% | 63 s |
+| sql | free-form database question | 1/1 | 100% | 27 s |
+| **overall** | | **22/24** | 98% | 36 s |
+
+The two failures in this run are the known hard cases: a revival question that needs four rules combined
+(`krieg-revive`, passes about one run in three) and a Devastating Wounds question where the model quoted a
+wrong intermediate figure (passes in most runs).
+
+**Retrieval only** (`bench/retrieval.py`, 35 player-style questions, each labelled with the sections that answer
+it):
+
+| Search | hit@1 | recall@5 | MRR |
+|---|---|---|---|
+| hybrid (used by the assistant) | 74% | 89% | 0.82 |
+| embeddings only | 77% | 91% | 0.84 |
+| keywords only | 51% | 64% | 0.57 |
+
+**Demo dataset** (invented rulebook and units, reproducible by anyone): end to end 16/16 (lookup 6/6, rules 6/6,
+attack scenarios 3/3, SQL 1/1; median 14 s per answer). Retrieval on its 64-chunk rulebook: hybrid hit@1 88%,
+recall@5 100%, MRR 0.94 (embeddings only 92% / 100% / 0.96, keywords only 68% / 82% / 0.77). The demo is small
+and was written alongside its questions, so treat it as a working example rather than a measure of quality.
+
+What the numbers say, and what they don't:
+- The question sets are small (24 end-to-end, 35 retrieval), so a single case moves a score by 3-4 points.
+  Answers also vary between runs; `--repeat` measures that.
+- The hybrid keyword boosts were tuned while building the assistant, against end-to-end failures. On the
+  separate retrieval set they don't beat plain embeddings: they fix some questions and push others out of the
+  top 5 (e.g. a one-sentence section loses to a longer one whose title shares the question's words). Tuning
+  the weights on a held-out split is the obvious next step.
+- A retrieval miss doesn't have to mean a wrong answer: the agent can search again with other words or fetch a
+  section by number. The end-to-end benchmark is what measures the combined effect.
+
+## Try it with the demo data
+
+The demo is a short invented rulebook and eight invented units in two factions (`demo/make_demo.py`,
+`demo/rulebook.py`), written for this project in the same formats as the real data. The real build pipeline
+runs on it unchanged.
+
+```
+ollama pull qwen3.5:9b
+ollama pull nomic-embed-text
+pip install -r requirements.txt
+python build.py --demo                       # generate the demo PDFs and CSVs, build DB + rules index
+python app.py --demo                         # GUI at http://127.0.0.1:7860
+python ask.py --demo "Can my unit shoot after it advanced?"
+python bench/retrieval.py --demo             # retrieval benchmark (embeddings only, no chat model)
+python bench/run.py --demo                   # end-to-end benchmark, demo/questions.yaml
+python -m pytest tests                       # without real data, only the tests that need it are skipped
+```
+
+| Chat with an attack calculation | Attack calculator (plain display mode) |
+|---|---|
+| ![Chat answer backed by the attack calculator](docs/img/chat-calculator.png) | ![Attack calculator with probability chart](docs/img/calculator.png) |
+
+## Using it with the real data
 
 ```
 python app.py                      # GUI in your browser: chat + attack calculator
@@ -125,6 +225,7 @@ question ──► prefetch top rules passages (hybrid search)
    ```
    uv pip install -r requirements.txt      # or: pip install -r requirements.txt
    ```
+   Then check Ollama and the models with `python scripts/check_ollama.py`.
 3. Put the source data in place. **It is not in this repository:** the rules PDFs are Games Workshop copyright,
    and the unit data is a third-party CSV export, so you need your own copies:
    - `data/raw/rules/warhammer40k_11th_core_rules.pdf`, `warhammer40k_11th_core_rules_updates.pdf`
@@ -134,6 +235,7 @@ question ──► prefetch top rules passages (hybrid search)
    python build.py
    ```
    Rerun this after updating the CSVs (`--db`) or the PDFs (`--rules`).
+5. Run the tests: `python -m pytest tests` (the rules-index and scenario tests need Ollama running).
 
 ## Usage
 
@@ -195,11 +297,23 @@ python bench/run.py --compare bench/results/A.json bench/results/B.json
 ```
 
 Each run saves `bench/results/<time>_<label>.json` (every answer and check) and a `.md` report with the failures
-and full answers. It also records how much of the model was on the GPU.
+and full answers. It also records how much of the model was on the GPU. Add `--demo` to run
+`demo/questions.yaml` against the demo dataset instead.
 
-**Current standing** (qwen3.5:9b, 16k context, 88% on GPU): 18–20 of 21 per full run, about 30 s median per
-answer. Results vary between runs, so use `--repeat` before trusting a single pass or fail. The weakest case is
-`krieg-revive`, a multi-step rules question that passes about 1 run in 3 with or without `--think`.
+**Current standing**: see [Results](#results). Results vary between runs, so use `--repeat` before trusting a
+single pass or fail. The weakest case is `krieg-revive`, a multi-step rules question that passes about 1 run in 3
+with or without `--think`.
+
+**Retrieval benchmark.** `bench/retrieval.py` scores the rules search on its own, with no chat model involved.
+`bench/retrieval.yaml` (or `demo/retrieval.yaml` with `--demo`) lists questions worded the way players ask them,
+each with the sections that answer it, chosen from the rulebook rather than from the retriever's output. The
+script reports hit@1, recall@k and MRR for the hybrid search the assistant uses and for its embedding-only and
+keyword-only parts:
+
+```
+python bench/retrieval.py            # k=5, all three modes
+python bench/retrieval.py --k 3 -v   # also list what each mode missed
+```
 
 **Adding your own questions:** copy a case in `questions.yaml`, then write the expected answer and checks from the
 datasheet or rulebook, not from what the tool said. Good checks name the specific number or term that a correct
@@ -211,7 +325,7 @@ answer must contain, and the specific wrong answer you have seen it give.
 |---|---|
 | `app.py`, `wh40k/ui/` | GUI (Gradio): layout, logic, wording, theme |
 | `ask.py` | CLI entry point |
-| `build.py` | Builds the SQLite DB and rules index |
+| `build.py` | Builds the SQLite DB and rules index (`--demo`: from the demo dataset) |
 | `wh40k/config.py` | Paths and model settings |
 | `wh40k/build_db.py`, `wh40k/stats.py` | Stats database build and lookups |
 | `wh40k/build_rules.py`, `wh40k/rules.py` | Rules chunking/embedding and search |
@@ -219,12 +333,16 @@ answer must contain, and the specific wrong answer you have seen it give.
 | `wh40k/abilities.py` | Turns datasheet ability text into calculator modifiers |
 | `tests/test_combat.py`, `tests/test_abilities.py` | Calculator and ability-interpreter checks |
 | `tests/test_scenario.py`, `tests/test_rules_index.py` | Scenario parsing, rules-index structure, glossary, wargear labels |
-| `bench/questions.yaml`, `bench/run.py` | Benchmark questions and runner; results in `bench/results/` |
+| `bench/questions.yaml`, `bench/run.py` | End-to-end benchmark questions and runner; results in `bench/results/` |
+| `bench/retrieval.yaml`, `bench/retrieval.py` | Retrieval-only benchmark (hit@1, recall@k, MRR) |
+| `demo/` | Invented demo dataset: generator, rulebook text, demo benchmark questions |
 | `tests/test_bench.py` | Checks the grader against real right and wrong answers |
 | `tests/test_ui.py` | GUI logic: form handling, results, wording in both modes, sources |
 | `tests/test_detachments.py` | Detachment lookups, search fallbacks, SQL filter |
 | `wh40k/agent.py` | System prompt, tools and the tool-calling loop |
-| `test_runtime.py`, `check_pdf*.py`, `dump_pdf.py`, `inspect_stats.py` | Original exploration scripts |
+| `tests/test_demo.py`, `tests/conftest.py` | Whole pipeline on the demo data; skips real-data tests when that data is absent |
+| `scripts/check_ollama.py`, `scripts/inspect_stats.py` | Check the Ollama setup; print the CSV columns |
+| `docs/img/` | README screenshots (taken with the demo data) |
 
 ## Known limitations
 

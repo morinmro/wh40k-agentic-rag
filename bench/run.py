@@ -6,6 +6,7 @@
     python bench/run.py --category rules         # only one category (lookup / sql / rules / scenario)
     python bench/run.py --ids krieg-revive,core-cp --repeat 3
     python bench/run.py --compare bench/results/A.json bench/results/B.json
+    python bench/run.py --demo                   # the invented demo dataset and demo/questions.yaml
 
 Each run writes bench/results/<timestamp>_<label>.json (every answer, check and timing) and a .md summary.
 Answers are graded by regex checks from questions.yaml - see the header of that file. A case passes only if
@@ -148,8 +149,10 @@ def write_reports(records, meta, label) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     base = RESULTS / f"{stamp}_{re.sub(r'[^A-Za-z0-9._-]+', '-', label)}"
     summary = summarize(records)
-    base.with_suffix(".json").write_text(json.dumps({"meta": meta, "summary": summary, "records": records},
-                                                    indent=1, ensure_ascii=False), encoding="utf-8")
+    # Labels can contain dots ("qwen3.5"), so add the extension instead of using with_suffix
+    base.with_name(base.name + ".json").write_text(
+        json.dumps({"meta": meta, "summary": summary, "records": records}, indent=1, ensure_ascii=False),
+        encoding="utf-8")
     md = [f"# Benchmark: {label}", "",
           f"Model `{meta['model']}`, think={meta['think']}, num_ctx={meta['num_ctx']}, {meta['gpu']}, "
           f"started {meta['started']}", "",
@@ -166,7 +169,7 @@ def write_reports(records, meta, label) -> Path:
         if r["error"]:
             md.append(f"- ✗ error: {r['error']}")
         md += ["", "<details><summary>Answer</summary>", "", "```", r["answer"].strip(), "```", "</details>", ""]
-    base.with_suffix(".md").write_text("\n".join(md), encoding="utf-8")
+    base.with_name(base.name + ".md").write_text("\n".join(md), encoding="utf-8")
     return base
 
 
@@ -195,7 +198,7 @@ def regrade(run_path: Path, questions: Path):
     label = run_path.stem.split("_", 1)[-1] + "-regraded"
     base = write_reports(records, data["meta"], label)
     print_summary(summarize(records), data["meta"])
-    print(f"\nSaved {base.with_suffix('.json')}\n      {base.with_suffix('.md')}")
+    print(f"\nSaved {base}.json\n      {base}.md")
 
 
 def compare(a_path: Path, b_path: Path):
@@ -241,7 +244,8 @@ def main():
     p.add_argument("--category", help="only run cases in these categories (comma-separated)")
     p.add_argument("--ids", help="only run these case ids (comma-separated)")
     p.add_argument("--repeat", type=int, default=1, help="run each case N times (answers vary between runs)")
-    p.add_argument("--questions", default=str(HERE / "questions.yaml"), help="question file")
+    p.add_argument("--demo", action="store_true", help="use the demo dataset and demo/questions.yaml")
+    p.add_argument("--questions", help="question file (default bench/questions.yaml, or demo/questions.yaml)")
     p.add_argument("--label", help="name for the result files (default: model + settings)")
     p.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"), help="compare two saved runs and exit")
     p.add_argument("--regrade", metavar="RUN.json",
@@ -249,6 +253,7 @@ def main():
     a = p.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    a.questions = a.questions or str(ROOT / "demo" / "questions.yaml" if a.demo else HERE / "questions.yaml")
 
     if a.compare:
         compare(Path(a.compare[0]), Path(a.compare[1]))
@@ -275,10 +280,10 @@ def main():
         sys.exit("No cases selected.")
 
     records, meta = run(cases, model, a.think, a.repeat)
-    label = a.label or f"{model}{'-think' if a.think else ''}-ctx{meta['num_ctx']}"
+    label = a.label or f"{'demo-' if a.demo else ''}{model}{'-think' if a.think else ''}-ctx{meta['num_ctx']}"
     base = write_reports(records, meta, label)
     print_summary(summarize(records), meta)
-    print(f"\nSaved {base.with_suffix('.json')}\n      {base.with_suffix('.md')}")
+    print(f"\nSaved {base}.json\n      {base}.md")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,113 @@
+# End-to-end benchmark for the invented demo dataset (python bench/run.py --demo).
+# Same format as bench/questions.yaml (see its header). Every expected answer was checked against
+# demo/make_demo.py and demo/rulebook.py, and the scenario numbers against the attack calculator's exact maths.
+
+# ------------------------------------------------------------------ lookups
+- id: captain-stats
+  category: lookup
+  question: What are the Toughness, Save and invulnerable save of a Warden Captain, and how many points is it?
+  expected: T3, Sv 4+, 5+ invulnerable save, 55 points.
+  must_include: ['\b(?:T\s*=?\s*|toughness\D{0,15})3\b', '4\+', '5\+', '\b55\b']
+
+- id: line-squad-points
+  category: lookup
+  question: How many points does a 20-model Warden Line Squad cost?
+  expected: 125 points (10 models are 65).
+  must_include: ['\b125\b']
+
+- id: bastion-cannon
+  category: lookup
+  question: What is the profile of the Bastion Tank's bastion cannon?
+  expected: 48", A D6+3, BS 4+, S10, AP-1, D3, [BLAST].
+  must_include: ['48', 'D6\s*\+\s*3', '(?:BS\s*:?\s*4\b|4\+)', '(?:\bS\s*:?\s*=?\s*|strength\D{0,12})10\b', 'blast']
+
+- id: matriarch-leads
+  category: lookup
+  question: Which units can a Brood Matriarch lead?
+  expected: Swarmling Brood.
+  must_include: ['Swarmling Brood']
+  must_not_include: ['Rending Stalkers can be led']
+
+- id: detachment-rule
+  category: lookup
+  question: What is the detachment rule of the Bulwark Battlegroup?
+  expected: Entrenched Fire - re-roll hit rolls of 1 for ranged attacks by units that Remained Stationary.
+  must_include: ['Entrenched Fire', 'stationary', '(?:re-?roll|reroll)']
+  expect_tools: [get_detachment]
+
+- id: detachment-stratagems
+  category: lookup
+  question: List the stratagems of the Devouring Tide detachment.
+  expected: Frenzied Assault, Burrow, Ravenous Charge (all 1CP).
+  must_include: ['frenzied assault', 'burrow', 'ravenous charge']
+
+- id: highest-toughness
+  category: sql
+  question: Which unit in the database has the highest Toughness, and what is it?
+  expected: Bastion Tank, T11.
+  must_include: ['Bastion Tank', '\b11\b']
+
+# ------------------------------------------------------------------ rules
+- id: command-points
+  category: rules
+  question: How many Command Points does each player gain in the Command phase?
+  expected: 1CP each (08.02).
+  must_include: ['\b(?:1|one)\s*(?:CP|command point)']
+  must_not_include: ['\b(?:2|two)\s*(?:CP|command points)\b']
+
+- id: wound-double-strength
+  category: rules
+  question: If my weapon's Strength is exactly double the target's Toughness, what do I need to roll to wound?
+  expected: 2+ (05.02).
+  must_include: ['2\+']
+  must_not_include: ['\b3\+ to wound']
+
+- id: cover-effect
+  category: rules
+  question: How does the benefit of cover affect a ranged attack?
+  expected: It worsens the attack's Ballistic Skill by 1 (13.08); it does not change the save.
+  must_include: ['(?:ballistic skill|\bBS\b)']
+  must_not_include: ['(?:add|adds|\+)\s*1 to (?:the |its |their )?sav']
+
+- id: devastating-one-model
+  category: rules
+  question: Rending talons have Damage 2 and [DEVASTATING WOUNDS]. One attack scores a critical wound against a Warden Line Squad. How many models can that attack destroy?
+  expected: One - mortal wounds from a critical wound can only destroy one model; the excess is lost (24.10).
+  must_include: ['\b(?:1|one)\b[^.]{0,40}model']
+  must_not_include: ['\b(?:2|two) models']
+
+- id: targeting-update
+  category: rules
+  question: What does the rules update change about stratagems that stop a unit being targeted unless the attacker is within 12"?
+  expected: 12" becomes 18".
+  must_include: ['18']
+
+- id: attached-starting-strength
+  category: rules
+  question: What is the Starting Strength of a 10-model Warden Line Squad led by a Warden Captain?
+  expected: 11 - the attached unit counts every model in it.
+  must_include: ['\b11\b']
+  must_not_include: ['starting strength (?:is|of) 10\b']
+
+# ------------------------------------------------------------------ scenarios (attack calculator)
+- id: carbines-vs-swarm
+  category: scenario
+  question: 10 Warden Line Squad models shoot a 20-model Swarmling Brood that is 10 inches away. How many Swarmlings die?
+  expected: About 3.75 on average (18 shots with Rapid Fire, 4+ to hit, 4+ to wound, 6+ save).
+  expect_number: {pattern: 'on average ([\d.]+) of 20', value: 3.75, tolerance: 0.15}
+  expect_tools: [calculate_attack]
+
+- id: stalkers-vs-led-squad
+  category: scenario
+  question: 6 Rending Stalkers fight a 10-model Warden Line Squad led by a Warden Captain. How many models die?
+  expected: About 10.6 of 11 on average, 65% to wipe the unit (the Captain's Unyielding gives Feel No Pain 6+).
+  expect_number: {pattern: 'on average ([\d.]+) of 11', value: 10.59, tolerance: 0.15}
+  expect_tools: [calculate_attack]
+
+- id: swarm-charge
+  category: scenario
+  question: 20 Swarmlings charge a 10-model Warden Line Squad and fight. How many Wardens die?
+  expected: About 8.3 on average (Frenzied Mass gives +1 to wound on the charge).
+  expect_number: {pattern: 'on average ([\d.]+) of 10', value: 8.28, tolerance: 0.2}
+  must_include: ['Frenzied Mass']
+  expect_tools: [calculate_attack]

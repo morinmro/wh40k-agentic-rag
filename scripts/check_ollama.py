@@ -1,7 +1,14 @@
+"""Check that Ollama is running and the configured models can chat, embed and call tools.
+
+    python scripts/check_ollama.py
+"""
+import sys
+from pathlib import Path
+
 import ollama
 
-CHAT_MODEL = "qwen3.5:9b"
-EMBED_MODEL = "nomic-embed-text"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from wh40k.config import CHAT_MODEL, EMBED_MODEL  # noqa: E402
 
 # --- 1. Basic chat ---
 response = ollama.chat(

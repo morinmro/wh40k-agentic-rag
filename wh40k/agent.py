@@ -8,7 +8,7 @@ import re
 import threading
 
 from . import combat, rules, stats
-from .config import CHAT_MODEL, NUM_CTX, OLLAMA_HOST
+from .config import CHAT_MODEL, DEMO, NUM_CTX, OLLAMA_HOST
 
 _LAST_ANALYSIS = threading.local()   # structured result of the most recent calculate_attack call in this thread
 
@@ -34,6 +34,9 @@ def _announces_action(text: str) -> bool:
     """True if a message that made no tool call ends by announcing one ("Let me search for their units:")."""
     tail = text.strip()[-300:]
     return bool(tail) and (tail.endswith(":") or bool(_ANNOUNCE.search(tail.split("\n")[-1])))
+
+DEMO_NOTE = ("DEMO MODE: the rules and units in your tools are an invented demo dataset, not the real game. "
+             "Answer only from the tools; never fill gaps from what you know about the real game.\n\n")
 
 SYSTEM_PROMPT = """You are a precise rules assistant for the Warhammer 40,000 11th edition tabletop game.
 You answer using ONLY two sources, reached through your tools:
@@ -292,7 +295,7 @@ class Assistant:
         self.reset()
 
     def reset(self):
-        self.messages = [{"role": "system", "content": SYSTEM_PROMPT + stats.schema_hint()}]
+        self.messages = [{"role": "system", "content": (DEMO_NOTE if DEMO else "") + SYSTEM_PROMPT + stats.schema_hint()}]
 
     def _apply_scenario_hints(self, args: dict) -> list[str]:
         """Fill in calculate_attack arguments that the question states but the model left out."""

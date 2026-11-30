@@ -4,3 +4,4 @@ pandas>=2.2
 numpy>=1.26
 pyyaml>=6.0      # benchmark question file
 gradio>=6.0      # GUI (python app.py)
+pytest>=8.0      # tests (python -m pytest tests)

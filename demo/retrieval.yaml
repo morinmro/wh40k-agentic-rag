@@ -1,0 +1,78 @@
+# Retrieval-only benchmark for the invented demo rulebook (python bench/retrieval.py --demo).
+# Same format as bench/retrieval.yaml: a question and the sections (numbers or exact titles) that answer it.
+
+- id: command-points
+  question: How many command points does each player get per turn?
+  sections: ['08.02']
+- id: wound-double-strength
+  question: What do I need to wound if my strength is double the target's toughness?
+  sections: ['05.02']
+- id: same-stratagem-twice
+  question: Can I use the same stratagem twice in one phase?
+  sections: ['15.01', 'Stratagems That Can Be Used More Than Once Per Phase']
+- id: twin-linked
+  question: What does twin-linked do?
+  sections: ['24.38']
+- id: cover
+  question: How does being in cover help against shooting?
+  sections: ['13.08']
+- id: cover-torrent
+  question: Do flamer-style torrent weapons ignore cover?
+  sections: ['24.37', 'Benefit Of Cover Against Torrent Weapons']
+- id: devastating-excess
+  question: Do extra mortal wounds from devastating wounds spill over to other models?
+  sections: ['24.10']
+- id: mortal-wound-spill
+  question: Does damage from mortal wounds carry over when a model dies?
+  sections: ['06.02']
+- id: starting-strength
+  question: How do I count the starting strength of a squad with a character attached?
+  sections: ['Starting Strength And Half-strength', '19.01']
+- id: attached-toughness
+  question: Which toughness do I use when attacking a squad that has a leader with it?
+  sections: ['19.02']
+- id: advance-shoot
+  question: Can my unit shoot after it advanced?
+  sections: ['09.02', '24.04']
+- id: fall-back
+  question: What can a unit do after it retreats from combat?
+  sections: ['09.03']
+- id: battle-shock
+  question: What happens if my unit fails a battle-shock test?
+  sections: ['01.07']
+- id: engagement
+  question: How close do models have to be to count as in combat?
+  sections: ['09.05']
+- id: charge-distance
+  question: How far can a unit move when it charges?
+  sections: ['11.02']
+- id: fight-first
+  question: Which units fight first in the fight phase?
+  sections: ['12.01', '11.03']
+- id: feel-no-pain
+  question: How does feel no pain work?
+  sections: ['24.12']
+- id: deep-strike
+  question: Where can a unit arriving from deep strike be set up?
+  sections: ['24.09']
+- id: blast
+  question: How many extra attacks does a blast weapon get against a big unit?
+  sections: ['24.05']
+- id: melta
+  question: What bonus does a melta weapon get up close?
+  sections: ['24.25']
+- id: pistol-engaged
+  question: Can a model fire its pistol while it is in combat?
+  sections: ['24.27', '10.01']
+- id: objective-control
+  question: Who controls an objective when both sides have models near it?
+  sections: ['14.02']
+- id: hazardous
+  question: What happens when I fire a hazardous weapon?
+  sections: ['24.15', '06.03']
+- id: targeting-18
+  question: What changed about stratagems that stop units being targeted from more than 12 inches?
+  sections: ['Stratagems That Prevent Units From Being Targeted']
+- id: revived
+  question: What happens when a destroyed model comes back?
+  sections: ['Revived']

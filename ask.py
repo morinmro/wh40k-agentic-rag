@@ -2,6 +2,7 @@
 
     python ask.py "Can a unit shoot after it advanced?"     # one question
     python ask.py                                          # interactive chat (follow-ups keep context)
+    python ask.py --demo "How does cover work?"            # the invented demo dataset
     python ask.py -v --think "..."                         # show tool calls / let the model reason first
 
 In interactive mode:  /reset clears the conversation, /quit exits.
@@ -35,6 +36,7 @@ def main():
     p.add_argument("-m", "--model", default=CHAT_MODEL, help=f"Ollama chat model (default {CHAT_MODEL})")
     p.add_argument("--think", action="store_true", help="enable the model's reasoning mode (slower, often better)")
     p.add_argument("-v", "--verbose", action="store_true", help="show tool results and reasoning")
+    p.add_argument("--demo", action="store_true", help="use the invented demo dataset (python build.py --demo)")
     a = p.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):

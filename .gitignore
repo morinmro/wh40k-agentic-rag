@@ -12,7 +12,8 @@ rules/
 # Benchmark run outputs (full answers quoting rules/datasheet text; regenerate with bench/run.py)
 bench/results/
 
-# Editor / OS clutter
+# Editor / OS clutter, local Claude Code settings
+.claude/
 .vscode/
 .idea/
 Thumbs.db

@@ -2,6 +2,8 @@
    Shared layout (both modes)
    ===================================================================================================== */
 .wh-header h1 { margin-bottom: 0.2em; }
+.wh-demo { display: inline-block; margin-top: 0.4em; padding: 0.2em 0.6em; border: 1px dashed currentColor;
+           border-radius: 4px; font-size: 0.9em; opacity: 0.9; }
 .wh-status { font-size: 0.9em; opacity: 0.9; }
 .wh-answer-numbers, .wh-calc-summary { font-variant-numeric: tabular-nums; }
 /* Calculator lines in chat answers wrap instead of scrolling sideways */

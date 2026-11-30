@@ -236,7 +236,8 @@ def unit_datasheet(name: str, faction: str | None = None, include_ability_text: 
                    "WHERE l.attached_id = ?", (did,))
     if led_by:
         parts.append("CAN BE LED BY: " + ", ".join(sorted({r["name"] for r in led_by})))
-    parts.append(f"SOURCE: {d['link']}")
+    if d["link"]:
+        parts.append(f"SOURCE: {d['link']}")
     return "\n\n".join(parts)
 
 

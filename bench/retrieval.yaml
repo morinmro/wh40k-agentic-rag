@@ -1,0 +1,111 @@
+# Retrieval-only benchmark for the rules index (python bench/retrieval.py).
+#
+# Each case: a question worded the way a player would ask it (deliberately not copying section titles), and the
+# rules sections that answer it - section numbers ("05.02") or, for unnumbered entries, exact titles. Every
+# expected section was chosen from the rulebook's contents, not from what the retriever returned.
+
+- id: command-points
+  question: How many command points do I get each command phase?
+  sections: ['08.02']
+- id: wound-double-strength
+  question: What do I need to roll to wound if my strength is double the target's toughness?
+  sections: ['05.02']
+- id: same-stratagem-twice
+  question: Can I use the same stratagem twice in one phase?
+  sections: ['15.01', 'Stratagems That Can Be Used More Than Once Per Phase/Turn']
+- id: twin-linked
+  question: What does twin-linked do?
+  sections: ['24.38']
+- id: cover-shooting
+  question: How does being in cover help a unit that is being shot at?
+  sections: ['13.08']
+- id: devastating-wounds-spill
+  question: Do mortal wounds from devastating wounds carry over to the next model?
+  sections: ['24.10']
+- id: starting-strength-leader
+  question: How do I work out the starting strength of a unit that has a character attached?
+  sections: ['Starting Strength And Half-strength']
+- id: attached-toughness
+  question: Which toughness do I use when shooting at a squad with a character leading it?
+  sections: ['19.02']
+- id: shoot-after-advance
+  question: Can my unit still shoot after it advanced this turn?
+  sections: ['09.06', '10.05', '24.04']
+- id: fall-back
+  question: What happens when my unit retreats out of combat, and can it do anything afterwards?
+  sections: ['09.07']
+- id: battle-shock
+  question: How do I take a battle-shock test and what happens if I fail?
+  sections: ['01.07', '08.03']
+- id: engagement-range
+  question: How close can my models get to enemy models when they make a normal move?
+  sections: ['09.05', '03.04']
+- id: charge-roll
+  question: How far can a unit move when it charges?
+  sections: ['11.02', '11.04']
+- id: fight-order
+  question: In the fight phase, which units fight first?
+  sections: ['12.04', '24.13']
+- id: feel-no-pain
+  question: How does a feel no pain roll work?
+  sections: ['24.12']
+- id: deep-strike
+  question: Where can a unit with deep strike be set up when it arrives?
+  sections: ['24.09']
+- id: blast
+  question: Does a blast weapon get more attacks against big units?
+  sections: ['24.05']
+- id: melta
+  question: What bonus does a melta weapon get at close range?
+  sections: ['24.25']
+- id: pistol-in-combat
+  question: Can a model fire its pistol while it is locked in combat?
+  sections: ['24.27', '10.06']
+- id: lethal-hits
+  question: What happens when a weapon with lethal hits rolls a critical hit?
+  sections: ['24.23']
+- id: sustained-hits
+  question: How many extra hits does sustained hits give?
+  sections: ['24.36']
+- id: objective-control
+  question: Who controls an objective marker when both players have models near it?
+  sections: ['14.02']
+- id: disembark
+  question: How do units get out of a transport that has already moved?
+  sections: ['18.03', '18.04', 'Move Types For Disembarking Units']
+- id: strategic-reserves
+  question: How many units can I put into strategic reserves, and when do they arrive?
+  sections: ['20.01']
+- id: coherency
+  question: How close do the models in a unit have to stay to each other?
+  sections: ['03.03']
+- id: hazardous
+  question: What happens when I fire a hazardous weapon?
+  sections: ['24.15', '06.03']
+- id: deadly-demise
+  question: What happens to nearby units when a vehicle with deadly demise is destroyed?
+  sections: ['24.08']
+- id: heavy
+  question: What bonus does a heavy weapon get if the unit stayed still?
+  sections: ['24.16']
+- id: revived
+  question: When a model is brought back to the battlefield, how is it treated?
+  sections: ['Revived']
+- id: overwatch
+  question: How does firing overwatch at a charging unit work?
+  sections: ['15.08']
+- id: stratagem-cost-change
+  question: If a rule changes how many command points a stratagem costs, how does that work?
+  sections: ['Modifying A Stratagem’s Cp Cost']
+- id: indirect-fire
+  question: Can I shoot at targets my unit cannot see?
+  sections: ['24.19', '10.07']
+- id: lone-operative
+  question: When can a lone operative character be targeted by ranged attacks?
+  sections: ['24.24']
+- id: mortal-wounds
+  question: How are mortal wounds allocated to a unit?
+  sections: ['06.02']
+- id: precision
+  question: Can a precision attack be allocated to the character leading a unit?
+  sections: ['24.28']

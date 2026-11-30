@@ -1,3 +1,7 @@
+"""Print the columns and first rows of each datasheet CSV (run from the project root).
+
+    python scripts/inspect_stats.py
+"""
 from pathlib import Path
 import pandas as pd
 

@@ -40,11 +40,21 @@ def format_chunk(c: dict) -> str:
     return f"### [{c['source']}, p.{c['page']}] {sec}{c['title']}{part}{chap}\n{c['text']}"
 
 
-def search_rules(query: str, k: int = 5) -> list[dict]:
+SEARCH_MODES = ("hybrid", "dense", "keyword")
+
+
+def search_rules(query: str, k: int = 5, mode: str = "hybrid") -> list[dict]:
+    """Top-k rules chunks for a query. mode="hybrid" (used by the assistant) adds keyword/title overlap,
+    explicit section references and a Rules Updates nudge to the embedding similarity; "dense" and "keyword"
+    use one signal only and exist so bench/retrieval.py can measure what each part contributes."""
+    if mode not in SEARCH_MODES:
+        raise ValueError(f"mode must be one of {SEARCH_MODES}")
     chunks, mat, tokens, titles = _index()
     q_words = set(_WORD.findall(query.lower())) - _STOP
-    dense = mat @ _embed_query(query)
-    scores = dense.copy()
+    scores = mat @ _embed_query(query) if mode != "keyword" else np.zeros(len(chunks), dtype=np.float32)
+    if mode == "dense":
+        order = np.argsort(-scores)[:k]
+        return [dict(chunks[i], score=float(scores[i])) for i in order]
     if q_words:
         for i in range(len(chunks)):
             overlap = len(q_words & tokens[i]) / len(q_words)

@@ -14,7 +14,7 @@ import numpy as np
 import ollama
 import pymupdf
 
-from .config import EMBED_MODEL, OLLAMA_HOST, RULE_SOURCES, RULES_CHUNKS, RULES_EMBEDDINGS
+from .config import DEMO, EMBED_MODEL, OLLAMA_HOST, RULE_FONTS, RULE_SOURCES, RULES_CHUNKS, RULES_EMBEDDINGS
 
 SECTION_NO = re.compile(r"^\d{2}\.\d{2}$")
 MAX_CHARS = 1800      # target chunk size; nomic-embed-text handles ~8k tokens but smaller is sharper
@@ -85,10 +85,10 @@ def _split(text: str):
     return parts
 
 
-def _is_heading(size: float, font: str) -> bool:
-    """Heading styles that can carry a section number: 20pt / 12pt Akhand-Bold, 10pt mono-bold boxes."""
-    return (size >= 11.5 and "Akhand" in font and "Bold" in font) or \
-           (size >= 9.5 and "InputMonoCompressed" in font and "Bold" in font)
+def _is_heading(size: float, font: str, fonts: dict) -> bool:
+    """Heading styles that can carry a section number: 20pt / 12pt bold heading font, 10pt mono-bold boxes."""
+    return (size >= 11.5 and fonts["heading"] in font and "Bold" in font) or \
+           (size >= 9.5 and fonts["mono"] in font and "Bold" in font)
 
 
 def _title(s: str) -> str:
@@ -99,19 +99,22 @@ def _title(s: str) -> str:
 SUPPORT_CHAPTER = "Digital Support (definitions & FAQs)"
 
 
-def _is_box_heading(size: float, font: str) -> bool:
+def _is_box_heading(size: float, font: str, fonts: dict) -> bool:
     """14pt headings of the boxed definition/FAQ entries on the 'Continued in the app' pages."""
-    return 13.5 <= size <= 15.5 and "Akhand" in font and "Bold" in font
+    return 13.5 <= size <= 15.5 and fonts["heading"] in font and "Bold" in font
 
 
-def extract_core(source: str, path) -> list[dict]:
+def extract_core(source: str, path, fonts: dict = RULE_FONTS, supplements: dict | None = None) -> list[dict]:
+    """Split a document with numbered sections. `fonts` names its typography (see RULE_FONTS in config);
+    `supplements` maps section numbers to extra text chunks (default: TABLE_SUPPLEMENTS for the real PDF)."""
+    supplements = TABLE_SUPPLEMENTS if supplements is None else supplements
     doc = pymupdf.open(path)
     pages = [list(_span_iter(p)) for p in doc]
     # Pages after the last numbered section are the "Continued in the app" support pages: their boxed entries
     # (Starting Strength, Destroyed, Revived, FAQs...) have no section numbers and must not be folded into
     # the last numbered section.
     last_numbered = max((pno for pno, items in enumerate(pages, start=1)
-                         for s in items if s and "Akhand" in s[1] and SECTION_NO.match(s[2].strip())), default=0)
+                         for s in items if s and fonts["heading"] in s[1] and SECTION_NO.match(s[2].strip())), default=0)
     sections = []
     cur = {"section": "", "title": "Introduction", "chapter": "", "page": 1, "text": []}
     heading = []        # consecutive (text, size, font) heading spans not yet claimed by a section number
@@ -120,12 +123,12 @@ def extract_core(source: str, path) -> list[dict]:
         nonlocal cur
         if not heading:
             return
-        box = [t for t, size, font in heading if _is_box_heading(size, font)]
+        box = [t for t, size, font in heading if _is_box_heading(size, font, fonts)]
         if pno > last_numbered and box:
             sections.append(cur)
             cur = {"section": "", "title": _title(" ".join(box)), "chapter": SUPPORT_CHAPTER, "page": pno,
                    "text": []}
-            rest = [t for t, size, font in heading if not _is_box_heading(size, font)]
+            rest = [t for t, size, font in heading if not _is_box_heading(size, font, fonts)]
             if rest:
                 cur["text"].append("\n" + " ".join(rest) + ":\n")
         else:
@@ -147,15 +150,15 @@ def extract_core(source: str, path) -> list[dict]:
                 line.append(text)
                 continue
             # Skip page furniture: chapter titles/numbers, page numbers, flavour mottos.
-            if size >= CHAPTER_SIZE or ("Semilight" in font and t.isdigit()) or (t.startswith("++") and t.endswith("++")):
+            if size >= CHAPTER_SIZE or (fonts["page_no"] in font and t.isdigit()) or (t.startswith("++") and t.endswith("++")):
                 continue
-            if _is_heading(size, font):
+            if _is_heading(size, font, fonts):
                 if line:
                     cur["text"].append("".join(line))
                     line = []
                 heading.append((t, size, font))
                 continue
-            if heading and SECTION_NO.match(t) and "Akhand" in font:
+            if heading and SECTION_NO.match(t) and fonts["heading"] in font:
                 if line:
                     cur["text"].append("".join(line))
                     line = []
@@ -190,8 +193,8 @@ def extract_core(source: str, path) -> list[dict]:
         if len(body) < 15 and not s["section"]:
             continue
         parts = _split(body)
-        if s["section"] in TABLE_SUPPLEMENTS:  # keep the table as its own chunk so it is retrieved whole
-            parts.append(TABLE_SUPPLEMENTS[s["section"]])
+        if s["section"] in supplements:  # keep the table as its own chunk so it is retrieved whole
+            parts.append(supplements[s["section"]])
         for i, part in enumerate(parts):
             chunks.append({
                 "source": source, "section": s["section"], "title": s["title"],
@@ -245,9 +248,12 @@ def chunk_header(c: dict) -> str:
 
 def build() -> None:
     chunks = []
-    for source, path in RULE_SOURCES:
-        has_numbers = "core_rules.pdf" in path.name
-        part = extract_core(source, path) if has_numbers else extract_updates(source, path)
+    for source, path, layout in RULE_SOURCES:
+        # The demo rulebook prints its tables as text, so it needs no supplements.
+        if layout == "numbered":
+            part = extract_core(source, path, supplements={} if DEMO else None)
+        else:
+            part = extract_updates(source, path)
         print(f"  {source}: {len(part)} chunks")
         chunks.extend(part)
     for i, c in enumerate(chunks):

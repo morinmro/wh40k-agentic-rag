@@ -9,7 +9,7 @@ import threading
 import gradio as gr
 
 from ..agent import Assistant
-from ..config import CHAT_MODEL
+from ..config import CHAT_MODEL, DEMO
 from . import logic as L
 from . import theme
 from .strings import MODES, PLAIN, TERMINAL, t
@@ -20,6 +20,13 @@ EXAMPLES = [
     "Can I use the same stratagem twice in the same phase?",
     "What does the [DEVASTATING WOUNDS] ability do?",
     "Which units can lead a Death Korps of Krieg unit?",
+]
+DEMO_EXAMPLES = [
+    "A Bastion Tank fires on 10 Swarmlings. What happens?",
+    "20 Swarmlings charge a 10-model Warden Line Squad and fight. How many Wardens die?",
+    "Can I use the same stratagem twice in the same phase?",
+    "What does the [DEVASTATING WOUNDS] ability do?",
+    "Which units can lead a Warden Line Squad?",
 ]
 
 # (component, {attribute: strings-key}) - everything re-labelled when the display mode changes
@@ -35,11 +42,15 @@ def _relabel(mode: str) -> list:
     return [gr.update(**{attr: t(mode, key) for attr, key in attrs.items()}) for _, attrs in _LABELS]
 
 
+DEMO_BANNER = ('<p class="wh-demo"><b>Demo data:</b> the units, rules and detachments here are invented '
+               '(demo/make_demo.py), not real game content.</p>')
+
+
 def _header_html(mode: str, info: dict) -> str:
     boot = L.boot_html(mode, info) if mode == TERMINAL else ""
     cursor = ' class="wh-cursor"' if mode == TERMINAL else ""
     return (f'<div class="wh-header"><h1>{t(mode, "title")}</h1>'
-            f'<p{cursor}>{t(mode, "subtitle")}</p>{boot}</div>')
+            f'<p{cursor}>{t(mode, "subtitle")}</p>{boot}{DEMO_BANNER if DEMO else ""}</div>')
 
 
 # ------------------------------------------------------------------ chat
@@ -287,7 +298,7 @@ def build() -> gr.Blocks:
                                             label="model_label", info="model_info")
                         new_btn = _reg(gr.Button(t(mode0, "new_chat"), variant="secondary", size="sm"),
                                        value="new_chat")
-                        gr.Examples(EXAMPLES, inputs=[ask_box], label="Examples")
+                        gr.Examples(DEMO_EXAMPLES if DEMO else EXAMPLES, inputs=[ask_box], label="Examples")
                     with gr.Column(scale=2):
                         calc_title = _reg(gr.Markdown(f"#### {t(mode0, 'calc_panel_title')}",
                                                       elem_classes=["wh-panel-title"]), value="calc_panel_title")
@@ -468,6 +479,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="WH40K rules assistant GUI (local only).")
     p.add_argument("--port", type=int, default=7860)
     p.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    p.add_argument("--demo", action="store_true", help="use the invented demo dataset (build it first)")
     a = p.parse_args(argv)
     demo = build()
     demo.queue(default_concurrency_limit=2)
