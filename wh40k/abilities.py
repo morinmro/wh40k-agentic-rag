@@ -37,13 +37,20 @@ _EFFECTS = [
     (r"\[lethal hits\]", "lethal_hits", True, "att"),
     (r"\[sustained hits (\d)\]", "sustained_hits", 1, "att"),
     (r"\[devastating wounds\]", "devastating_wounds", True, "att"),
+    # any other weapon ability given to the unit's attacks ([IGNORES COVER], [ANTI-INFANTRY 4+], [LANCE], ...)
+    (r"\[([a-z][a-z0-9 +'-]*)\]", "grant", 1, "att"),
     # defensive
     (r"subtract 1 from the hit roll", "hit_mod", -1, "def"),
     (r"subtract 1 from the wound roll", "wound_mod", -1, "def"),
     (r"subtract 1 from the damage characteristic", "damage_mod", -1, "def"),
     (r"worsen the armour penetration characteristic of (?:that|those|the) attacks? by (\d)", "ap_worsen", 1, "def"),
     (r"feel no pain (\d)\+", "fnp", 1, "def"),
+    (r"\b(?:an?|the) (\d)\+ invulnerable save", "invuln", 1, "def"),
 ]
+_GRANTS = ("lethal_hits", "sustained_hits", "devastating_wounds", "grant")
+# Effect text removed before looking for conditions. Not the generic [X] pattern: a bracketed ability can also
+# be part of a condition ("weapons that have [PISTOL]").
+_EARLIER_EFFECTS = re.compile("|".join(p for p, k, *_ in _EFFECTS if k != "grant"), re.I)
 _EFFECT_RE = [(re.compile(p, re.I), k, v, r) for p, k, v, r in _EFFECTS]
 
 # Context telling us whose attacks a sentence talks about.
@@ -53,7 +60,8 @@ _ATT_CONTEXT = re.compile(r"(this|that) (model|unit) makes? an? |models? in (thi
                           r"this unit[’']s ranged attacks|equipped by (this|that) model", re.I)
 _DEF_CONTEXT = re.compile(r"targets? (this|that) (unit|model)|targets? the bearer|allocated to (this|that) model|"
                           r"models in (this|that) unit have the feel no pain|(this|that) (unit|model) has feel no pain|"
-                          r"have the feel no pain", re.I)
+                          r"have the feel no pain|models in (this|that) unit have\b[^.]*\binvulnerable save|"
+                          r"(this|that) model has an? \d\+ invulnerable save", re.I)
 
 # Conditions the calculator understands. Each is (regex, checker-name, argument group).
 _KNOWN_CONDITIONS = [
@@ -65,6 +73,8 @@ _KNOWN_CONDITIONS = [
     (r"\branged attacks?\b|\branged weapons\b", "shooting"),
     (r"\bmelee attacks?\b|\bmelee weapons\b", "fight"),
     (r"while this model is leading a unit,?", "leading"),
+    # A Leader's better value for some units: "If that unit has the X keyword, ... instead."
+    (r"if that unit has the ([a-z][\w' -]*?) keyword,?", "unit_keyword"),
     (r"within half range", "half_range"),
     (r"each time (?:a|this) (?:model|unit)(?: in (?:this|that) unit)? makes an? (?:ranged |melee )?attack,?", None),
     (r"each time an attack is allocated to (?:this|that) model,?", None),
@@ -79,7 +89,8 @@ _TARGET_RE = re.compile(r"\btargets? (?P<obj>[^,.;:]*?)(?=,|\.|;|:| have\b| has\
 # Anything left over that signals a condition we cannot check.
 _UNKNOWN = re.compile(r"\b(if|while|whilst|unless|provided|select|selected|once per|you can use|until|after|when|aura|bearer|"
                       r"within range of an objective|spotted|psychic attacks?|against mortal wounds|"
-                      r"below|half-strength|starting strength|battle-shocked|instead|prey|friendly)\b|"
+                      r"below|half-strength|starting strength|battle-shocked|instead|prey|friendly|"
+                      r"set up on the battlefield)\b|"
                       r"within \d+\"|that have \[|\bwith (?:its|their|this|an?|the) \S", re.I)
 
 
@@ -164,6 +175,7 @@ class Context:
     distance: int | None
     target_keywords: set[str] = field(default_factory=set)
     leading: bool = False          # ability source is a leader attached to the unit being described
+    target_unit_keywords: set[str] | None = None   # the led target unit's own keywords (None: target_keywords)
 
 
 def _sentences(text: str) -> list[str]:
@@ -183,10 +195,17 @@ def _sentences(text: str) -> list[str]:
     return out
 
 
-def _check(cond: str, arg: str | None, ctx: Context) -> tuple[bool | None, str]:
+def _check(cond: str, arg: str | None, ctx: Context, role: str = "att") -> tuple[bool | None, str]:
     """Return (True/False/None=unknown, description)."""
     if cond is None:
         return True, ""
+    if cond == "unit_keyword":
+        desc = f"the unit has the {arg.upper()} keyword"
+        # Only checkable for a Leader's defensive ability: "that unit" is then the target unit it leads.
+        if role != "def" or not ctx.leading:
+            return None, desc
+        kws = {k.lower() for k in (ctx.target_unit_keywords or ctx.target_keywords)}
+        return any(k in kws for k in (_kw_list(arg) or [arg.lower().strip()])), desc
     if cond == "charged":
         return ctx.charged, "attacker charged this turn"
     if cond == "stationary":
@@ -229,9 +248,15 @@ def interpret(name: str, description: str, ctx: Context, ability_type: str = "")
             if role == "def" and not _DEF_CONTEXT.search(sentence):
                 continue
             prefix = sentence[:match.start()]
-            if kind in ("lethal_hits", "sustained_hits", "devastating_wounds") and not re.search(r"\bhave\b", prefix, re.I):
+            # Weapon abilities count only when given ("... have the [X] ability", "that attack has the [X] ability"),
+            # not when they name a condition ("an attack with a [PISTOL] weapon").
+            if kind in _GRANTS and (not re.search(r"\b(?:have|has)\b", prefix, re.I)
+                                    or re.search(r"\b(?:that (?:have|has)(?: the)?|with (?:an?|the))\s*$", prefix, re.I)):
                 continue
-            value = int(match.group(1)) if match.groups() else val
+            if kind == "grant":
+                value = match.group(1).strip().lower()
+            else:
+                value = int(match.group(1)) if match.groups() else val
             effects = _expand(kind, value)
 
             # Condition text: everything before the effect, plus the tail of the sentence if this is its last
@@ -243,13 +268,17 @@ def interpret(name: str, description: str, ctx: Context, ability_type: str = "")
             for tm in list(_TARGET_RE.finditer(text)):
                 verdicts.append(_target_condition(tm.group("obj"), ctx))
             text = _TARGET_RE.sub(" ", text)
+            keyword_upgrade = False
             for rx, cond in _KNOWN_RE:
                 for cm in rx.finditer(text):
-                    ok, desc = _check(cond, cm.group(1) if cm.groups() else None, ctx)
+                    ok, desc = _check(cond, cm.group(1) if cm.groups() else None, ctx, role)
                     if desc:
                         verdicts.append((ok, desc))
+                    keyword_upgrade |= cond == "unit_keyword"
                 text = rx.sub(" ", text)
-            text = re.sub("|".join(p for p, *_ in _EFFECTS), " ", text, flags=re.I)  # earlier effects
+            if keyword_upgrade:     # "... instead" of the value for other units: the better value wins anyway
+                text = re.sub(r"\binstead\b", " ", text, flags=re.I)
+            text = _EARLIER_EFFECTS.sub(" ", text)  # earlier effects
             unknown = _UNKNOWN.search(text)
             if unknown:
                 # Quote the actual condition clause from the ability text, e.g. "if that unit is within range of
@@ -283,7 +312,7 @@ def interpret(name: str, description: str, ctx: Context, ability_type: str = "")
     return _merge(results)
 
 
-_ABILITY_GATE = re.compile(r"you can use this ability|once per (?:battle|turn|phase|game|round)|"
+_ABILITY_GATE = re.compile(r"you can use this ability|you can select one of|once per (?:battle|turn|phase|game|round)|"
                            r"(?:^|\n)\s*-?\s*or:|\(aura\b|\baura\)", re.I)
 
 
@@ -334,6 +363,10 @@ def describe_effects(effects: list[Effect]) -> str:
             out.append(f"critical hits on {e.value}+")
         elif e.kind == "fnp":
             out.append(f"Feel No Pain {e.value}+")
+        elif e.kind == "invuln":
+            out.append(f"{e.value}+ invulnerable save")
+        elif e.kind == "grant":
+            out.append(f"[{str(e.value).upper()}]")
         else:
             out.append(f"{e.kind.replace('_mod', '').replace('_', ' ')} {int(e.value):+d}")
     return ", ".join(out)

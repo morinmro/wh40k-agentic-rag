@@ -78,7 +78,8 @@ def test_rulebook_pdf_splits_into_sections():
 
 
 def test_calculator_matches_hand_maths():
-    # 9 carbines at half range = 18 shots; 4+ to hit, S3 v T3 4+ to wound, 6+ save: 18 * 1/2 * 1/2 * 5/6 = 3.75
+    # 9 carbines at half range = 18 shots, plus the Sergeant's pistol (his only gun, 24.07) = 19 shots;
+    # 4+ to hit, S3 v T3 4+ to wound, 6+ save: 19 * 1/2 * 1/2 * 5/6 = 3.96
     report = demo_python("""
         from wh40k import combat
         print(combat.attack_report("Warden Line Squad", "Swarmling Brood", attacker_models=10, target_models=20,
@@ -86,7 +87,7 @@ def test_calculator_matches_hand_maths():
     """)
     line = next(ln for ln in report.splitlines() if ln.startswith("RESULT"))
     avg = float(line.split("on average ")[1].split(" of")[0])
-    assert abs(avg - 3.75) < 0.1, line
+    assert abs(avg - 19 * 5 / 24) < 0.1, line
 
 
 def test_leader_ability_applies_to_attached_unit():

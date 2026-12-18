@@ -93,8 +93,8 @@
 - id: carbines-vs-swarm
   category: scenario
   question: 10 Warden Line Squad models shoot a 20-model Swarmling Brood that is 10 inches away. How many Swarmlings die?
-  expected: About 3.75 on average (18 shots with Rapid Fire, 4+ to hit, 4+ to wound, 6+ save).
-  expect_number: {pattern: 'on average ([\d.]+) of 20', value: 3.75, tolerance: 0.15}
+  expected: About 3.96 on average (18 carbine shots with Rapid Fire plus the Sergeant's pistol, 4+ to hit, 4+ to wound, 6+ save).
+  expect_number: {pattern: 'on average ([\d.]+) of 20', value: 3.96, tolerance: 0.15}
   expect_tools: [calculate_attack]
 
 - id: stalkers-vs-led-squad

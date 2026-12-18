@@ -133,20 +133,17 @@ def unit_setup(unit_value: str | None, phase: str, models: int | None = None) ->
     opts = combat.unit_options(name, faction, _num(models))   # snaps to a legal size; loadout counts for it
     n = opts["size"]
     weapons = opts["melee"] if phase == "Fight" else opts["ranged"]
-    # 24.07: non-MONSTER/VEHICLE models fire either their close-quarters/pistol weapons or their other guns, so
-    # pistols start unticked when the unit has other ranged weapons in its loadout.
-    has_other_guns = any(w["default_count"] and not w["close_quarters"] for w in weapons)
-    skip_pistols = phase != "Fight" and has_other_guns and not opts["monster_or_vehicle"]
+    # What fires by default comes from the calculator: pistols only on models with no other gun (24.07), and
+    # one melee weapon per model (plus [EXTRA ATTACKS] weapons).
     choices, selected, rows = [], [], []
     for w in weapons:
-        count = w["default_count"]
-        label = f"{count}x {w['name']}" if count else f"1x {w['name']}"
+        count, fire = w["default_count"], w["fire_count"]
+        label = f"{fire or count or 1}x {w['name']}"
         choices.append(label)
-        fire = bool(count) and not (skip_pistols and w["close_quarters"])
         if fire:
             selected.append(label)
         # weapon-count table rows: [count to fire, weapon, default-loadout count]
-        rows.append([count if fire else 0, w["name"], count])
+        rows.append([fire, w["name"], count])
     return {"min": opts["min_models"], "max": opts["max_models"], "models": n, "choices": choices,
             "selected": selected, "leaders": opts["leaders"], "rows": rows, "wargear": opts["wargear"],
             "sizes": opts["sizes"], "model_counts": opts["model_counts"]}
@@ -316,7 +313,9 @@ def summary_markdown(mode: str, a: dict) -> str:
     led = (f" led by **{a['attacker_leader']}**" if a.get("attacker_leader") else "")
     lines = [
         f"### {a['mean_killed']:.2f} of {a['target_models']} models destroyed on average",
-        f"**Chance to wipe the unit:** {a['wipe']:.0%}  ·  **Wounds lost (avg):** {a['mean_wounds_lost']:.1f}",
+        f"**Chance to wipe the unit:** {a['wipe']:.0%}  ·  **Wounds lost (avg):** {a['mean_wounds_lost']:.1f}"
+        + (f" (median {a['wounds_percentiles'][50]}; 80% of results {a['wounds_percentiles'][10]}–"
+           f"{a['wounds_percentiles'][90]})" if a.get("wounds_percentiles") else ""),
         f"**Chance of at least N destroyed:** {at_least}",
         "",
         f"**{a['attacker']}** ({a['attacker_models']} model{'s' if a['attacker_models'] != 1 else ''}){led} → "

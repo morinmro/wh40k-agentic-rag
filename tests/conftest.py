@@ -19,7 +19,8 @@ REAL_DATA_FILES = ["test_abilities.py", "test_detachments.py", "test_rules_index
 REAL_DATA_TESTS = {"test_load_target_intercessors", "test_attached_unit_uses_bodyguard_toughness",
                    "test_leman_russ_default_loadout", "test_leman_russ_vs_intercessors", "test_report_runs",
                    "test_profile_choice_and_squad_weapons", "test_out_of_range_weapons_dropped",
-                   "test_wrong_faction_guess_still_finds_unit"}
+                   "test_wrong_faction_guess_still_finds_unit", "test_each_model_fights_with_one_melee_weapon",
+                   "test_pistols_fired_by_models_without_another_gun", "test_extra_invuln_or_fnp_only_when_better"}
 SKIP_REASON = "needs the real data in data/processed (python build.py); see README Setup"
 
 collect_ignore = [] if HAVE_REAL_DATA else REAL_DATA_FILES

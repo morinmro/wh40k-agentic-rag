@@ -228,6 +228,65 @@ def test_attack_and_strength_modifiers():
     close(r["per_weapon"][0]["wounds"], 6 * 4 / 6)
 
 
+def test_devastating_wounds_take_damage_modifiers():
+    # S3 v T6 wounds only on a 6, and every wound roll of 6 is critical: 6 torrent attacks -> 1 devastating wound.
+    # Its mortal wounds equal D, so -1 Damage applies (never below 1), as does +1 Damage.
+    def mortal(d, damage_mod):
+        w = weapon(a="6", abil="torrent, devastating wounds", s=3, d=d)
+        return run(w, target(n=10, t=6, w=3, sv=2), damage_mod=damage_mod)["per_weapon"][0]["mortal"]
+    close(mortal("2", -1), 1)
+    close(mortal("1", -1), 1)
+    close(mortal("2", 1), 3)
+
+
+def test_negative_attacks_modifier_stops_at_zero_per_model():
+    # A3 -4 is 0 per model, not -1 taken off another weapon's attacks
+    r = simulate([weapon(a="3", count=2), weapon(a="6")], target(n=100), Situation(attacks_mod=-4), trials=200)
+    assert r["per_weapon"][0]["attacks"] == 0 and r["per_weapon"][1]["attacks"] == 2
+
+
+def test_granted_weapon_abilities():
+    # [IGNORES COVER] given by an ability cancels cover; [ANTI-INFANTRY 2+] makes every wound roll of 2+ critical
+    plain, cover = run(weapon(), target()), run(weapon(), target(), cover=True, granted=("ignores cover",))
+    close(cover["per_weapon"][0]["hits"], plain["per_weapon"][0]["hits"])
+    r = run(weapon(abil="torrent", s=1), target(t=10), granted=("anti-infantry 2+",))
+    close(r["per_weapon"][0]["crit_wounds"], 6 * 5 / 6)
+    # a weapon that already has the ability doesn't get it twice
+    from wh40k.combat import with_granted
+    w = with_granted(weapon(abil="ignores cover"), Situation(granted=("ignores cover", "lance")))
+    assert [a.name for a in w.abilities] == ["ignores cover", "lance"]
+
+
+def test_wounds_lost_distribution_and_percentiles():
+    from wh40k.combat import percentile
+    r = run(weapon(a="D6"), target(n=10, w=2))
+    dist = r["wounds_lost_dist"]
+    close(sum(dist.values()), 1)
+    close(sum(k * v for k, v in dist.items()), r["mean_wounds_lost"])
+    assert percentile({0: 0.25, 1: 0.25, 2: 0.5}, 0.5) == 1 and percentile({0: 0.25, 1: 0.25, 2: 0.5}, 0.9) == 2
+
+
+def test_each_model_fights_with_one_melee_weapon():
+    t = load_target("Intercessor Squad", models=5)
+    fight = Situation(phase="fight")
+    _, _, ws, notes = select_weapons("Autarch Skyrunner", None, None, fight, None, t)
+    assert [(w.name, w.count) for w in ws] == [("Laser lance", 1)] and any("one melee weapon" in n for n in notes)
+    _, _, ws, _ = select_weapons("Corsair Voidreavers", None, 10, fight, None, t)
+    assert [(w.name, w.count) for w in ws] == [("Power sword", 10)]
+
+
+def test_pistols_fired_by_models_without_another_gun():
+    t = load_target("Intercessor Squad", models=5)
+    _, _, ws, _ = select_weapons("Cadian Shock Troops", None, 10, Situation(), None, t)
+    assert sorted((w.name, w.count) for w in ws) == [("Lasgun", 9), ("Laspistol", 1)]
+
+
+def test_extra_invuln_or_fnp_only_when_better():
+    assert [g.invuln for g in load_target("Custodian Guard", models=4, invuln=5).groups] == [4]
+    assert [g.invuln for g in load_target("Custodian Guard", models=4, invuln=3).groups] == [3]
+    assert [g.fnp for g in load_target("Intercessor Squad", models=5, fnp=6).groups] == [6, 6]
+
+
 def test_wrong_faction_guess_still_finds_unit():
     t = load_target("Intercessor Squad", models=5)
     name, *_ = select_weapons("Leman Russ Battle Tank", "Space Marines", None, Situation(), None, t)

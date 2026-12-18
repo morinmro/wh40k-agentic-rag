@@ -191,12 +191,17 @@ question ──► prefetch top rules passages (hybrid search)
   - weapon abilities: Blast, Rapid Fire, Melta, Heavy, Torrent, Sustained Hits, Lethal Hits, Devastating
     Wounds, Anti-X, Twin-linked, Lance, Ignores Cover, Indirect Fire, and keyword-conditional versions
   - cover (worsens BS by 1, 13.08) and attached-unit Toughness (19.02)
+  - the default loadout per model type: a model fires its pistol only if it has no other gun (24.07), and fights
+    with one melee weapon (its best against the target) plus any Extra Attacks weapons
 
-  It reports averages per weapon and the chance of destroying N models. Its tests are in
+  It reports averages per weapon, the chance of destroying N models, and the median and spread of wounds lost.
+  Its tests are in
   `tests/test_combat.py`, which checks results against hand-calculated probabilities.
 - **Ability interpreter** (`wh40k/abilities.py`): reads the attacker's and target's datasheet abilities and turns
   recognised effects into modifiers: re-rolls, ±1 to hit or wound, +A/S/D/AP, damage reduction, critical hits on 5+,
-  granted Lethal Hits, Sustained Hits or Devastating Wounds, Feel No Pain, and Stealth. It's deliberately cautious:
+  weapon abilities given to the unit's attacks (Lethal Hits, Ignores Cover, Anti-X, Lance and so on), Feel No Pain,
+  invulnerable saves (including a Leader's, and its better value for some units), and Stealth. It's deliberately
+  cautious:
   - An effect is **applied** only when every condition can be checked from the scenario: charged, stationary,
     phase, or target keywords such as "targets a MONSTER/VEHICLE unit", "(excluding …)" or "a unit that can FLY".
   - Anything else is **reported but not applied**: objectives, auras, optional or once-per-battle abilities,
@@ -354,7 +359,8 @@ answer must contain, and the specific wrong answer you have seen it give.
 - Diagram-only content (example images, flowcharts) is not captured.
 - A 9B model can still misapply rules on long multi-step questions. Use `--think` or a larger model when accuracy matters.
 - Attack calculator: modifier caps ("Modifying Dice Rolls") are only in the app, not the PDF, so modifiers are
-  applied exactly as given. Damage reduction is assumed to have a minimum of 1. The defender's allocation order
+  applied exactly as given. Damage reduction is assumed to have a minimum of 1, and also applies to the mortal
+  wounds from Devastating Wounds (they equal the attack's Damage). The defender's allocation order
   puts the largest non-CHARACTER group first. [PRECISION], [HAZARDOUS] self-damage and stratagems are not
   simulated, and Lethal Hits always auto-wounds.
 

@@ -12,7 +12,9 @@ by Monte-Carlo simulation with a fixed seed, so the same question always gives t
   save roll   unmodified 1 inflicts damage; >= InSv fails; roll + AP >= Sv fails; saves resolved lowest first
   damage      allocated to the current allocation group, wounded models first, characters last;
               excess damage on a model is lost; Feel No Pain per wound; [DEVASTATING WOUNDS] crits become
-              mortal wounds (= D) after normal damage, max one model per critical wound
+              mortal wounds (= D, with Damage modifiers, min 1) after normal damage, max one model per critical wound
+  loadout     by default each model fires every ranged weapon it carries (a pistol only if it has no other gun,
+              24.07) and fights with one melee weapon (its best against the target) plus [EXTRA ATTACKS] weapons
   attacks     random A rolled per weapon; [BLAST]/[CLEAVE] add per 5 target models; [RAPID FIRE]/[MELTA] at half range
 
 The attacker's and target's own datasheet abilities are interpreted by abilities.py and applied when every
@@ -172,6 +174,7 @@ class Target:
     groups: list[ModelGroup]
     keywords: set[str]
     abilities: list[tuple[str, str, str, bool]] = field(default_factory=list)   # (name, text, type, from leader)
+    unit_keywords: set[str] = field(default_factory=set)   # the led unit's own keywords (empty: same as keywords)
 
     @property
     def models(self) -> int:
@@ -319,6 +322,7 @@ def load_target(name: str, faction: str | None = None, models: int | None = None
                 fnp: int | None = None, invuln: int | None = None) -> Target:
     unit = _datasheet(name, faction)
     groups, kws, abil = _groups_for(unit["id"], models, bodyguard=True)
+    unit_kws = set(kws)
     title = unit["name"]
     if leader:
         lu = _datasheet(leader, leader_faction or faction)
@@ -329,12 +333,14 @@ def load_target(name: str, faction: str | None = None, models: int | None = None
         kws |= lk
         abil += la
         title = f"{unit['name']} led by {lu['name']}"
+    # An extra Feel No Pain or invulnerable save (e.g. from a stratagem) only counts if it is better than what the
+    # model already has.
     for g in groups:
-        if fnp is not None:
+        if fnp is not None and (g.fnp is None or fnp < g.fnp):
             g.fnp = fnp
-        if invuln is not None:
+        if invuln is not None and (g.invuln is None or invuln < g.invuln):
             g.invuln = invuln
-    return Target(title, groups, kws, abil)
+    return Target(title, groups, kws, abil, unit_kws)
 
 
 def _groups_for(did: str, models: int | None, bodyguard: bool):
@@ -386,28 +392,110 @@ def _to_weapon(r, count=1) -> Weapon:
                   damage=Dice.parse(r["D"]), abilities=parse_abilities(r["description"]), count=count)
 
 
-def _default_loadout(did: str, counts: dict[str, int], total: int) -> Counter:
-    """Weapon base names -> how many are carried, from the datasheet's loadout text."""
+_LOADOUT_RE = re.compile(r"(Every model|This model|Every ([^.\n:]+?)|The ([^.\n:]+?)) (?:is|are) equipped with:\s*([^\n]+)",
+                         re.I)
+
+
+def _loadout_parts(did: str, counts: dict[str, int], total: int) -> list[tuple[str, int, Counter]]:
+    """The datasheet's loadout per model type: [(type, models of that type, {weapon base name: how many each of
+    those models carries})]. "Every model" / "This model" lines go to every type."""
     d = stats._rows("SELECT loadout FROM datasheets WHERE id = ?", (did,))[0]
-    carried: Counter = Counter()
-    for m in re.finditer(r"(Every model|This model|Every ([^.\n:]+?)|The ([^.\n:]+?)) (?:is|are) equipped with:\s*([^\n]+)",
-                         d["loadout"] or "", re.I):
+    parts: dict[str, list] = {name: [n, Counter()] for name, n in counts.items() if n} or {"": [total, Counter()]}
+    for m in _LOADOUT_RE.finditer(d["loadout"] or ""):
         who, items = m.group(1), m.group(4)
-        if who.lower() in ("every model", "this model"):
-            n = total if who.lower() == "every model" else 1
-        elif m.group(2):
-            key = _match(m.group(2), list(counts)) if counts else None
-            n = counts.get(key, total) if key else total
+        if who.lower() in ("every model", "this model") or not counts:
+            types = list(parts)
         else:
-            n = 1
+            name = m.group(2) or m.group(3)
+            key = _match(name, list(counts))
+            if key and key in parts:
+                types = [key]
+            elif m.group(2):            # "Every X" naming no model type we know: every model
+                types = list(parts)
+            else:                       # "The X": one model of its own
+                parts.setdefault(name, [1, Counter()])
+                types = [name]
+        carried: Counter = Counter()
         for item in items.rstrip(". ").split(";"):
             item = item.strip().rstrip(".")
             if not item:
                 continue
             im = re.match(r"(\d+)\s+(.+)", item)
             qty, wname = (int(im.group(1)), im.group(2)) if im else (1, item)
-            carried[normalize_name(wname)] += qty * n
+            carried[normalize_name(wname)] += qty
+        for t in types:
+            parts[t][1].update(carried)
+    return [(name, n, carried) for name, (n, carried) in parts.items()]
+
+
+def _default_loadout(did: str, counts: dict[str, int], total: int) -> Counter:
+    """Weapon base names -> how many are carried, from the datasheet's loadout text."""
+    carried: Counter = Counter()
+    for _, n, weapons in _loadout_parts(did, counts, total):
+        for w, qty in weapons.items():
+            carried[w] += qty * n
     return carried
+
+
+def _has_ability(rows, *names: str) -> bool:
+    return any(a.name in names for r in rows for a in parse_abilities(r["description"]))
+
+
+def _default_firing(did: str, counts: dict[str, int], total: int, kind: str, by_base: dict[str, list],
+                    monster_or_vehicle: bool, score) -> tuple[Counter, list[str]]:
+    """How many of each weapon (by_base key) fire by default, and notes on what was left out.
+
+    Shooting: every ranged weapon carried, except that a model with a close-quarters/pistol weapon and another
+    gun fires the other gun (24.07; MONSTER/VEHICLE models fire both). Fight: each model fights with one melee
+    weapon - its best by `score(key)` - plus any [EXTRA ATTACKS] weapons it carries."""
+    def key_of(base):
+        key = base if base in by_base else _match(base, list(by_base))
+        return key if key and any(r["type"] == kind for r in by_base[key]) else None
+
+    fire: Counter = Counter()
+    skipped_pistols, spare_melee = set(), set()
+    for _, n, carried in _loadout_parts(did, counts, total):
+        own = [(k, q) for k, q in ((key_of(b), q) for b, q in carried.items()) if k]
+        if kind == "Ranged":
+            if not monster_or_vehicle and any(not _has_ability(by_base[k], "close-quarters", "pistol") for k, _ in own):
+                skipped_pistols |= {k for k, _ in own if _has_ability(by_base[k], "close-quarters", "pistol")}
+                own = [(k, q) for k, q in own if not _has_ability(by_base[k], "close-quarters", "pistol")]
+            for k, q in own:
+                fire[k] += n * q
+        else:
+            main = [k for k, _ in own if not _has_ability(by_base[k], "extra attacks")]
+            for k, q in own:
+                if k not in main:
+                    fire[k] += n * q
+            if main:
+                best = max(main, key=score)
+                fire[best] += n
+                spare_melee |= set(main) - {best}
+    notes = []
+    if skipped_pistols - set(fire):
+        notes.append("Close-quarters/pistol weapons not fired by models that have another ranged weapon (24.07).")
+    if spare_melee - set(fire):
+        notes.append("Each model fights with one melee weapon (its best here); not used: "
+                     + ", ".join(sorted(spare_melee - set(fire))) + ".")
+    elif spare_melee:
+        notes.append("Each model fights with one melee weapon (its best here).")
+    return fire, notes
+
+
+# What a melee weapon is ranked against when there is no target yet (the GUI's default loadout).
+_REFERENCE_TARGET = None
+
+
+def _reference_target() -> "Target":
+    global _REFERENCE_TARGET
+    if _REFERENCE_TARGET is None:
+        _REFERENCE_TARGET = Target("reference", [ModelGroup("reference", 10, 4, 2, 3, None, None, False)],
+                                   {"infantry"})
+    return _REFERENCE_TARGET
+
+
+def _profile_score(rows, kind: str, target: "Target", sit: "Situation") -> float:
+    return max((_quick_expectation(_to_weapon(r), target, sit) for r in rows if r["type"] == kind), default=0.0)
 
 
 def _base(name: str) -> str:
@@ -449,18 +537,10 @@ def select_weapons(attacker: str, faction: str | None, models: int | None, sit: 
                 continue
             chosen.append((key, qty or carried.get(key, 0) or 1))
     else:
-        for base, n in carried.items():
-            key = base if base in by_base else _match(base, list(by_base))
-            if key and any(r["type"] == kind for r in by_base[key]):
-                chosen.append((key, n))
-        # 24.07: non-MONSTER/VEHICLE models fire either CLOSE-QUARTERS/PISTOL weapons or their other guns.
-        if kind == "Ranged" and not ({"monster", "vehicle"} & attacker_kw):
-            def cq(k):
-                return any(a.name in ("close-quarters", "pistol") for r in by_base[k] for a in parse_abilities(r["description"]))
-            others = [c for c in chosen if not cq(c[0])]
-            if others and len(others) < len(chosen):
-                notes.append("Close-quarters/pistol weapons not fired (models fire their other ranged weapons, 24.07).")
-                chosen = others
+        fire, fire_notes = _default_firing(did, counts, total, kind, by_base, bool({"monster", "vehicle"} & attacker_kw),
+                                           lambda k: _profile_score(by_base[k], kind, target, sit))
+        chosen = [(k, n) for k, n in fire.items() if n]
+        notes += fire_notes
         notes.append("Weapons: default loadout from the datasheet (pass `weapons` to change).")
 
     result: list[Weapon] = []
@@ -500,8 +580,22 @@ def unit_options(name: str, faction: str | None = None, models: int | None = Non
     size = capped_size(sizes, models) if models else lo
     counts, total = _counts_for(did, size)
     carried = _default_loadout(did, counts, total)
+    kws = {r["keyword"].lower() for r in stats._rows("SELECT keyword FROM datasheets_keywords WHERE datasheet_id = ?",
+                                                     (did,))}
+    rows = _weapon_rows(did)
+    by_base: dict[str, list] = {}
+    for r in rows:
+        by_base.setdefault(_base(r["name"]), []).append(r)
+    # What fires by default (pistols per model, one melee weapon per model). There's no target yet, so melee
+    # weapons are ranked against a reference infantry unit (T4, Sv3+, W2).
+    ref = _reference_target()
+    firing = {}
+    for kind, phase in (("Ranged", "shooting"), ("Melee", "fight")):
+        firing[kind], _ = _default_firing(did, counts, total, kind, by_base, bool({"monster", "vehicle"} & kws),
+                                          lambda k, kind=kind, phase=phase:
+                                          _profile_score(by_base[k], kind, ref, Situation(phase=phase)))
     weapons = {"Ranged": {}, "Melee": {}}
-    for r in _weapon_rows(did):
+    for r in rows:
         display = re.split(r"\s+[–-]\s+", r["name"])[0].strip()
         key = _base(r["name"])
         kind = r["type"] if r["type"] in weapons else "Ranged"
@@ -509,14 +603,13 @@ def unit_options(name: str, faction: str | None = None, models: int | None = Non
             # exact name match only (fuzzy matching confused e.g. "bolt pistol" with "plasma pistol"); allow plurals
             sing = re.sub(r"s\b", "", key)
             n = carried.get(key, 0) or next((v for k, v in carried.items() if re.sub(r"s\b", "", k) == sing), 0)
-            weapons[kind][key] = {"name": display, "default_count": n, "close_quarters": False}
+            weapons[kind][key] = {"name": display, "default_count": n, "fire_count": firing.get(kind, {}).get(key, 0),
+                                  "close_quarters": False}
         if any(a.name in ("close-quarters", "pistol") for a in parse_abilities(r["description"])):
             weapons[kind][key]["close_quarters"] = True
     leaders = sorted({r["name"] for r in stats._rows(
         "SELECT d.name FROM datasheets_leader l JOIN datasheets d ON d.id = l.leader_id WHERE l.attached_id = ?",
         (did,))})
-    kws = {r["keyword"].lower() for r in stats._rows("SELECT keyword FROM datasheets_keywords WHERE datasheet_id = ?",
-                                                     (did,))}
     wargear = [r["description"] for r in stats._rows(
         "SELECT description FROM datasheets_options WHERE datasheet_id = ? ORDER BY CAST(line AS INT)", (did,))
         if r["description"]]
@@ -699,6 +792,7 @@ class Situation:
     lethal_hits: bool = False       # grant [LETHAL HITS] (e.g. from an ability/stratagem)
     sustained_hits: int = 0         # grant [SUSTAINED HITS X]
     devastating_wounds: bool = False
+    granted: tuple = ()             # other weapon abilities given to every weapon, e.g. ("ignores cover", "anti-infantry 4+")
 
 
 class _UnitState:
@@ -768,6 +862,18 @@ class _UnitState:
         return total
 
 
+def with_granted(w: Weapon, sit: Situation) -> Weapon:
+    """The weapon with the situation's granted abilities added (ones it already has are not repeated)."""
+    if not sit.granted:
+        return w
+    have = {(a.name, a.anti_keyword) for a in w.abilities}
+    extra = [a for a in parse_abilities(", ".join(sit.granted)) if (a.name, a.anti_keyword) not in have]
+    if not extra:
+        return w
+    from dataclasses import replace
+    return replace(w, abilities=w.abilities + extra)
+
+
 def _wound_needed(s: int, t: int) -> int:
     if s >= 2 * t:
         return 2
@@ -782,6 +888,7 @@ def _wound_needed(s: int, t: int) -> int:
 
 def _weapon_config(w: Weapon, target: Target, sit: Situation) -> dict:
     """Pre-compute everything about a weapon that is the same for every simulated attack sequence."""
+    w = with_granted(w, sit)
     kw = target.keywords
     ranged = w.kind == "Ranged"
     start_models = target.models
@@ -875,6 +982,7 @@ def simulate(weapons: list[Weapon], target: Target, sit: Situation, trials: int 
     configs = [_weapon_config(w, target, s) for w, s in zip(weapons, sits or [sit] * len(weapons))]
     per_weapon = [Counter() for _ in weapons]
     killed_hist: Counter = Counter()
+    wounds_hist: Counter = Counter()
     wounds_lost_total = 0
     d6 = rng.randint
 
@@ -887,9 +995,9 @@ def simulate(weapons: list[Weapon], target: Target, sit: Situation, trials: int 
             # ---- gather attack dice (04.03 / 24.05 / 24.06 / 24.30)
             n_att = 0
             for _ in range(w.count):
-                n_att += w.attacks.roll(rng) + cfg["flat_bonus"]
-                if cfg["rapid"] is not None:
-                    n_att += cfg["rapid"].roll(rng)
+                # A negative Attacks modifier can't take a model's attacks below 0.
+                n_att += max(0, w.attacks.roll(rng) + cfg["flat_bonus"]
+                             + (cfg["rapid"].roll(rng) if cfg["rapid"] is not None else 0))
             st["attacks"] += n_att
 
             # ---- hit rolls (05.01): outcome table 0 fail / 1 hit / 2 critical hit per unmodified roll
@@ -927,7 +1035,9 @@ def simulate(weapons: list[Weapon], target: Target, sit: Situation, trials: int 
                 if o == 2:
                     st["crit_wounds"] += 1
                     if cfg["dev"]:
-                        mortal_packets.append(max(0, w.damage.roll(rng) + cfg["melta"]))
+                        # The mortal wounds equal the attack's D (24.10), so Damage modifiers (e.g. -1 Damage)
+                        # apply to them too, never below 1.
+                        mortal_packets.append(max(1, w.damage.roll(rng) + cfg["melta"] + cfg["damage_mod"]))
                         continue
                     wounds += 1
                 elif o == 1:
@@ -959,15 +1069,29 @@ def simulate(weapons: list[Weapon], target: Target, sit: Situation, trials: int 
                 st["kills"] += dead
 
         killed_hist[unit.killed] += 1
-        wounds_lost_total += unit.wounds_lost()
+        lost = unit.wounds_lost()
+        wounds_lost_total += lost
+        wounds_hist[lost] += 1
 
+    total_wounds = sum(g.count * g.wounds for g in target.groups)
     return {
         "trials": trials,
         "per_weapon": [{k: v / trials for k, v in st.items()} for st in per_weapon],
         "killed_dist": {k: killed_hist[k] / trials for k in range(start_models + 1)},
         "mean_killed": sum(k * v for k, v in killed_hist.items()) / trials,
         "mean_wounds_lost": wounds_lost_total / trials,
+        "wounds_lost_dist": {k: wounds_hist[k] / trials for k in range(total_wounds + 1)},
     }
+
+
+def percentile(dist: dict[int, float], p: float) -> int:
+    """The smallest value whose cumulative chance reaches p (0..1), in a distribution {value: chance}."""
+    cum = 0.0
+    for k in sorted(dist):
+        cum += dist[k]
+        if cum >= p - 1e-9:
+            return k
+    return max(dist) if dist else 0
 
 
 # ------------------------------------------------------------------ report
@@ -1015,10 +1139,11 @@ def apply_abilities(sit: Situation, tgt: Target, attacker_abilities, use: list[s
     from dataclasses import replace
 
     ctx_base = dict(phase=sit.phase, charged=sit.charged, stationary=sit.stationary, half_range=sit.half_range,
-                    distance=sit.distance, target_keywords=tgt.keywords)
+                    distance=sit.distance, target_keywords=tgt.keywords,
+                    target_unit_keywords=tgt.unit_keywords or tgt.keywords)
     applied, unknown, not_applicable = [], [], []
     changes: dict = {}
-    fnp_values = []
+    fnp_values, invuln_values, grants = [], [], []
 
     def take(it: ab.Interpretation, side: str):
         for e in it.effects:
@@ -1037,6 +1162,10 @@ def apply_abilities(sit: Situation, tgt: Target, attacker_abilities, use: list[s
                 changes[k] = max(changes.get(k, sit.sustained_hits), int(v))
             elif k == "fnp":
                 fnp_values.append(int(v))
+            elif k == "invuln":
+                invuln_values.append(int(v))
+            elif k == "grant":
+                grants.append(str(v))
             elif k == "cover" and sit.phase == "shooting":
                 changes["cover"] = True
         applied.append(f"{side} – {it.ability}: {ab.describe_effects(it.effects)}"
@@ -1079,12 +1208,19 @@ def apply_abilities(sit: Situation, tgt: Target, attacker_abilities, use: list[s
                 not_applicable.append(f"{label} – {it.reason}")
             record(entry)
 
+    if grants:
+        changes["granted"] = tuple(dict.fromkeys(sit.granted + tuple(grants)))
     new_sit = replace(sit, **changes)
     if fnp_values:
         best = min(fnp_values)
         for g in tgt.groups:
             if g.fnp is None or best < g.fnp:
                 g.fnp = best
+    if invuln_values:
+        best = min(invuln_values)
+        for g in tgt.groups:
+            if g.invuln is None or best < g.invuln:
+                g.invuln = best
 
     lines = []
     if applied:
@@ -1211,12 +1347,13 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
         msg = f"No {'melee' if sit.phase == 'fight' else 'ranged'} weapons selected for {att_name}. " + " ".join(notes)
         return {"ok": False, "error": msg, "report": msg, "abilities": entries, "notes": notes}
     all_ws = ws + lws
-    res = simulate(all_ws, tgt, sit, trials, sits=[sit] * len(ws) + [lead_sit] * len(lws))
+    sits = [sit] * len(ws) + [lead_sit] * len(lws)
+    res = simulate(all_ws, tgt, sit, trials, sits=sits)
 
     led = f" led by {lead_name} ({lead_n} model{'s' if lead_n != 1 else ''})" if lead_name else ""
     lines = [f"ATTACK CALCULATION – {sit.phase} phase ({res['trials']:,} simulated attack sequences, fixed seed)",
              f"Attacker: {att_name} ({att_n} model{'s' if att_n != 1 else ''}){led}"]
-    ws = all_ws
+    ws = [with_granted(w, s) for w, s in zip(all_ws, sits)]     # profiles as fired, with granted abilities
     tg = "; ".join(f"{g.count}x {g.name} (T{g.toughness} Sv{g.save}+"
                    + (f" InSv{g.invuln}+" if g.invuln else "") + (f" FNP{g.fnp}+" if g.fnp else "")
                    + f" W{g.wounds}{', CHARACTER' if g.is_character else ''})" for g in tgt.groups)
@@ -1235,7 +1372,14 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
             cond.append(("within half range for: " + ", ".join(halves)) if halves else "target NOT within half range")
         if any(w.has("heavy", kw) for w in ws) or sit.indirect:
             cond.append("attacker stationary" if sit.stationary else "attacker moved more than 3\"")
-        cond.append("target HAS benefit of cover (BS worsened by 1)" if sit.cover else "target NOT in cover")
+        ignore = [w for w in ws if w.has("ignores cover", kw)]
+        if not sit.cover:
+            cond.append("target NOT in cover")
+        elif len(ignore) == len(ws):
+            cond.append("target in cover, but every weapon has [IGNORES COVER]")
+        else:
+            cond.append("target HAS benefit of cover (BS worsened by 1"
+                        + (", except for [IGNORES COVER] weapons)" if ignore else ")"))
         if sit.indirect:
             cond.append("indirect fire")
     if sit.charged:
@@ -1254,6 +1398,8 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
             cond.append(f"granted {k.replace('_', ' ')}")
     if sit.sustained_hits:
         cond.append(f"granted sustained hits {sit.sustained_hits}")
+    if sit.granted:
+        cond.append("weapons granted " + ", ".join(f"[{g.upper()}]" for g in sit.granted))
     lines.append("Situation assumed: " + ("; ".join(cond) or "no modifiers") + ".")
     if lead_name and lead_sit != sit:
         diff = []
@@ -1261,7 +1407,7 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
             if getattr(lead_sit, k) != getattr(sit, k):
                 diff.append(f"{k}={getattr(lead_sit, k):+d}")
         for k in ("reroll_hits", "reroll_wounds", "crit_hit_on", "lethal_hits", "devastating_wounds",
-                  "sustained_hits"):
+                  "sustained_hits", "granted"):
             if getattr(lead_sit, k) != getattr(sit, k):
                 diff.append(f"{k.replace('_', ' ')}: {getattr(lead_sit, k)}")
         line = f"{lead_name}'s own weapons instead use: " + "; ".join(diff) + "."
@@ -1286,8 +1432,12 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
             lines[-1] += "  (often nothing left to shoot by this point)"
 
     dist = res["killed_dist"]
+    wdist = res["wounds_lost_dist"]
+    wounds_pct = {p: percentile(wdist, p / 100) for p in (10, 25, 50, 75, 90)}
     lines.append(f"\nRESULT: on average {res['mean_killed']:.2f} of {tgt.models} models destroyed "
                  f"({res['mean_wounds_lost']:.1f} wounds lost in total).")
+    lines.append(f"Wounds lost: median {wounds_pct[50]}; half of the results between {wounds_pct[25]} and "
+                 f"{wounds_pct[75]}; 80% between {wounds_pct[10]} and {wounds_pct[90]}.")
     lines.append("Chance of exactly N models destroyed: " +
                  ", ".join(f"{k}: {v:.0%}" for k, v in dist.items() if v >= 0.005))
     at_least = []
@@ -1327,6 +1477,7 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
                          "crit_hits", "crit_wounds", "mortal")}}
                        for w, pw in zip(ws, res["per_weapon"])],
         "mean_killed": res["mean_killed"], "mean_wounds_lost": res["mean_wounds_lost"],
+        "wounds_lost_dist": wdist, "wounds_percentiles": wounds_pct,
         "killed_dist": dist, "at_least": at_least_map, "wipe": dist.get(tgt.models, 0.0),
         "abilities": entries, "hazard_rolls": haz,
         "one_shot": any(w.has("one shot", tgt.keywords) for w in ws),

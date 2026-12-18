@@ -107,6 +107,50 @@ def test_granted_weapon_abilities():
         [("sustained_hits", 1)]
 
 
+def test_any_weapon_ability_can_be_granted():
+    text = "Ranged weapons equipped by models in this unit have the [IGNORES COVER] and [ANTI-FLY 4+] abilities."
+    assert effects(interpret("Hunter Optics", text, ctx()), "applied") == \
+        [("grant", "anti-fly 4+"), ("grant", "ignores cover")]
+    assert effects(interpret("Hunter Optics", text, ctx(phase="fight")), "not_applicable")
+    # "that attack has the [X] ability" counts too
+    text = "While this model is leading a unit, each time a model in that unit makes an attack, that attack has the " \
+           "[LANCE] ability."
+    assert effects(interpret("Spearhead", text, ctx(leading=True)), "applied") == [("grant", "lance")]
+    # A bracketed ability that is part of a condition is not a grant, and keeps the effect conditional
+    text = "Each time a model in this unit makes an attack with a weapon that has the [PISTOL] ability, add 1 to the " \
+           "Hit roll."
+    r = interpret("Gunslinger", text, ctx())
+    assert not effects(r, "applied") and effects(r, "unknown") == [("hit_mod", 1)]
+
+
+def test_choose_one_ability_never_auto_applies():
+    text = ("At the start of the battle round, you can select one of the stances below.\nStance of Haste\n"
+            "- Ranged weapons equipped by models in this unit have the [ASSAULT] ability.")
+    r = interpret("Battle Stances", text, ctx())
+    assert not effects(r, "applied") and effects(r, "unknown") == [("grant", "assault")]
+
+
+def test_leader_invulnerable_save_and_keyword_upgrade():
+    text = "While this model is leading a unit, models in that unit have a 5+ invulnerable save."
+    assert effects(interpret("Ward Field", text, ctx(leading=True)), "applied") == [("invuln", 5)]
+    assert effects(interpret("Ward Field", text, ctx()), "unknown") == [("invuln", 5)]
+    text = ("While this model is leading a unit, models in that unit have the Feel No Pain 6+ ability. If that unit "
+            "has the GUARDSMEN keyword, models in that unit have the Feel No Pain 5+ ability instead.")
+    led = ctx(leading=True, target_keywords={"infantry", "guardsmen"}, target_unit_keywords={"infantry", "guardsmen"})
+    assert effects(interpret("Field Medic", text, led), "applied") == [("fnp", 5), ("fnp", 6)]
+    other = ctx(leading=True, target_keywords={"infantry", "guardsmen"}, target_unit_keywords={"infantry"})
+    assert effects(interpret("Field Medic", text, other), "applied") == [("fnp", 6)]
+    assert effects(interpret("Field Medic", text, other), "not_applicable") == [("fnp", 5)]
+
+
+def test_leader_invulnerable_save_reaches_target():
+    t = load_target("Intercessor Squad", models=5)
+    t.abilities.append(("Ward Field", "While this model is leading a unit, models in that unit have a 5+ "
+                        "invulnerable save.", "Datasheet", True))
+    apply_abilities(Situation(), t, [])
+    assert all(g.invuln == 5 for g in t.groups)
+
+
 def test_unrecognised_targets_are_unknown():
     # Each of these patterns was wrongly applied by an earlier version (found by auditing random database samples)
     cases = [
@@ -137,7 +181,7 @@ def test_keyword_targets_any_case():
 def test_limited_use_and_choices_never_auto_apply():
     assert effects(interpret("Final Volley (Once per battle)",
                              "This unit’s ranged attacks have [LETHAL HITS] and [ASSAULT].", ctx()), "unknown") \
-        == [("lethal_hits", True)]
+        == [("grant", "assault"), ("lethal_hits", True)]
     vow = ("- This unit’s melee attacks have +1 to wound rolls.\n- Or: This unit’s melee attacks that target this unit’s "
            "sworn foe have +1 to hit rolls and wound rolls.")
     assert not effects(interpret("Warrior Vow", vow, ctx(phase="fight")), "applied")
