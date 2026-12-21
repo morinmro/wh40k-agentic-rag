@@ -42,6 +42,8 @@ def test_datasheet_lookup():
     assert "20 models: 125 pts" in text
     assert "CAN BE LED BY: Warden Captain" in text
     assert "SOURCE:" not in text        # the demo has no source links
+    # BS/WS written as on a datasheet ("4+"), like Sv and Ld - a bare "4" gets copied into answers
+    assert "Pulse carbine | 24 | 1 | 4+ |" in text
 
 
 def test_unit_sizes_and_detachment():

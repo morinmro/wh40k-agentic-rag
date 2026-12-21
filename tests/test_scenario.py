@@ -62,7 +62,11 @@ def test_attack_scenario_detection():
         assert _is_attack_scenario(q), q
     for q in ("What does the Tyranids Synapse ability do?", "Which units can lead a Death Korps of Krieg unit?",
               "What is the profile of the Leman Russ battle cannon?", "How many CP does each player gain?",
-              "Can I use the same stratagem twice in the same phase?"):
+              "Can I use the same stratagem twice in the same phase?",
+              # A dice result is given: a question about what the rule does, not an attack to simulate
+              "A Devastating Wounds weapon with Damage 3 scores a critical wound against an Intercessor Squad. How "
+              "many Intercessors can that one attack destroy?",
+              "A Leman Russ Battle Tank rolls an unmodified 6 to hit Intercessors. What happens?"):
         assert not _is_attack_scenario(q), q
 
 

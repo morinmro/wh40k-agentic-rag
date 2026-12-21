@@ -157,6 +157,12 @@ def _fmt_table(rows, cols, headers=None) -> str:
     return "\n".join(out)
 
 
+def _skill(v) -> str | None:
+    """BS/WS as written on a datasheet: '4' -> '4+'; 'N/A', '-' and empty unchanged."""
+    s = str(v).strip() if v is not None else ""
+    return f"{s}+" if s.isdigit() else (v if s else None)
+
+
 def unit_datasheet(name: str, faction: str | None = None, include_ability_text: bool = True) -> str:
     """Full datasheet for a unit as plain text."""
     best, alternatives = _resolve_unit(name, faction)
@@ -179,7 +185,9 @@ def unit_datasheet(name: str, faction: str | None = None, include_ability_text: 
     weapons = _rows("SELECT * FROM datasheets_wargear WHERE datasheet_id = ? ORDER BY CAST(line AS INT), "
                     "CAST(line_in_wargear AS INT)", (did,))
     for kind in ("Ranged", "Melee"):
-        ws = [w for w in weapons if w["type"] == kind]
+        # BS/WS is stored as a bare number ("4"); show it the way Sv and Ld are shown ("4+"), or the model
+        # copies "BS 4" into its answers.
+        ws = [{**dict(w), "BS_WS": _skill(w["BS_WS"])} for w in weapons if w["type"] == kind]
         if ws:
             parts.append(f"{kind.upper()} WEAPONS:\n" + _fmt_table(
                 ws, ["name", "range", "A", "BS_WS", "S", "AP", "D", "description"],

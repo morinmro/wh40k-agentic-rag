@@ -77,6 +77,9 @@ def test_fixed_checks_accept_correct_answers():
     assert passed("battle-cannon-profile", "- **Range:** 48\"\n- **A (Attacks):** D6+3\n- **BS (Ballistic Skill):** "
                   "4+\n- **S (Strength):** 10\n- **AP (Armor Penetration):** -1\n- **D (Damage):** 3\n- Blast")
     assert not passed("battle-cannon-profile", "48\", A D6+3, BS 4+, S 10, AP -2, D 3, Blast")
+    # Bold markdown between "BS" and its value must not matter
+    assert passed("battle-cannon-profile", "- **Range:** 48\"\n- **A:** D6+3\n- **BS:** 4\n- **S:** 10\n- **AP:** -1\n"
+                  "- **D:** 3\n- **Abilities:** Blast")
 
 
 def test_dangling_answer_detection():

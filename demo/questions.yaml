@@ -19,7 +19,7 @@
   category: lookup
   question: What is the profile of the Bastion Tank's bastion cannon?
   expected: 48", A D6+3, BS 4+, S10, AP-1, D3, [BLAST].
-  must_include: ['48', 'D6\s*\+\s*3', '(?:BS\s*:?\s*4\b|4\+)', '(?:\bS\s*:?\s*=?\s*|strength\D{0,12})10\b', 'blast']
+  must_include: ['48', 'D6\s*\+\s*3', '(?:BS(?![a-z])[^\d\n]{0,30}4\b|4\+)', '(?:\bS(?![a-z])[^\d\n]{0,30}|strength\D{0,12})10\b', 'blast']
 
 - id: matriarch-leads
   category: lookup

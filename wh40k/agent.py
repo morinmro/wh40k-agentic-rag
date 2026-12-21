@@ -24,10 +24,17 @@ _ATTACK_VERBS = re.compile(r"\b(?:shoots?|shooting|fires?|firing|charges?|chargi
                            r"attacks?|attacking)\b|how many\b.*\b(?:die|dies|destroyed|killed|survive)", re.I)
 
 
+# A question that already states a dice result ("one attack scores a critical wound", "rolls an unmodified 6")
+# asks what a rule does with it: a rules question, not a whole attack to simulate.
+_GIVEN_ROLL = re.compile(r"\bscores? an? (?:critical|unmodified)\b|\brolls? an? (?:unmodified )?\d|"
+                         r"\b(?:one|a single|that one) attack\b", re.I)
+
+
 def _is_attack_scenario(question: str) -> bool:
     """A question describing one unit attacking another, which must go through calculate_attack."""
     return bool(_ATTACK_VERBS.search(question)) and bool(stats.units_mentioned(question)) and \
-        not re.search(r"\b(?:what does|what is|which units?|can (?:i|a|my)|how does|is it|define)\b", question, re.I)
+        not re.search(r"\b(?:what does|what is|which units?|can (?:i|a|my)|how does|is it|define)\b", question, re.I) \
+        and not _GIVEN_ROLL.search(question)
 
 
 def _announces_action(text: str) -> bool:

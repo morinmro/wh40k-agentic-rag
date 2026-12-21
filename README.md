@@ -58,9 +58,15 @@ Model `qwen3.5:9b`, 16k context, on a consumer GPU (88% of the model in VRAM), r
 | sql | free-form database question | 1/1 | 100% | 27 s |
 | **overall** | | **22/24** | 98% | 36 s |
 
-The two failures in this run are the known hard cases: a revival question that needs four rules combined
-(`krieg-revive`, passes about one run in three) and a Devastating Wounds question where the model quoted a
-wrong intermediate figure (passes in most runs).
+The two failures in this run were traced by reading every tool call and answer:
+- `krieg-revive` (passes about one run in three) is a **reasoning** limit, not a retrieval one. The tool results
+  contain every fact needed: the attached unit's Starting Strength, the optional medi-pack, and the upgrade for
+  two of them. But the answer needs four inferences chained into a conditional answer, which the 9B model rarely
+  completes.
+- `devastating-intercessors` was a **pipeline bug**. The agent's attack-scenario check read "one attack scores a
+  critical wound against an Intercessor Squad" as a whole attack to simulate. It forced a calculator call, and the
+  figures it returned had nothing to do with the question. Questions that state a dice result are now excluded,
+  and the case has passed 3/3 since.
 
 **Retrieval only** (`bench/retrieval.py`, 35 player-style questions, each labelled with the sections that answer
 it):
@@ -75,6 +81,14 @@ it):
 attack scenarios 3/3, SQL 1/1; median 14 s per answer). Retrieval on its 64-chunk rulebook: hybrid hit@1 88%,
 recall@5 100%, MRR 0.94 (embeddings only 92% / 100% / 0.96, keywords only 68% / 82% / 0.77). The demo is small
 and was written alongside its questions, so treat it as a working example rather than a measure of quality.
+Later runs found two misses:
+- `bastion-cannon` was a formatting problem, now fixed. The datasheet tool printed BS as `4` while saves read
+  `2+`, and the model copied it.
+- `devastating-one-model` is a known **model limitation**, left as it is. It passes about half the time. Rule
+  24.10 ("one model per Critical Wound; any excess is lost") is the top search result, yet the model sometimes
+  applies the general mortal-wounds rule (06.02, damage carries over) instead. Telling the specific rule from the
+  general one is where the 9B model is weakest. The rulebook states no "specific beats general" principle for
+  the prompt to cite, so the case isn't prompted around.
 
 What the numbers say, and what they don't:
 - The question sets are small (24 end-to-end, 35 retrieval), so a single case moves a score by 3-4 points.
