@@ -33,8 +33,8 @@
 - id: intercessor-points
   category: lookup
   question: How many points does a 10-model Intercessor Squad cost?
-  expected: 170 points (5 models are 85).
-  must_include: ['\b170\b']
+  expected: 150 points (5 models are 80).
+  must_include: ['\b150\b']
 
 - id: battle-cannon-profile
   category: lookup
