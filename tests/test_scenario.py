@@ -45,6 +45,21 @@ def test_summary_is_verbatim():
     assert "Weapons fired: 1x Lascannon; 1x Leman Russ battle cannon" in s
 
 
+def test_questions_that_only_ask_for_facts():
+    from wh40k.agent import _asks_for_facts
+    for q in ("What Toughness does that tank have, and how many wounds?", "What is that unit's Toughness?",
+              "What is the profile of the Leman Russ battle cannon?", "How many points does a 10-model squad cost?",
+              "Does a Hive Tyrant have an invulnerable save?"):
+        assert _asks_for_facts(q, names_unit="Hive Tyrant" in q), q
+    for q in ("What does the [DEVASTATING WOUNDS] ability do?", "What happens if a unit is below Starting Strength?",
+              "What do I need to roll to wound Toughness 4 with Strength 8?", "Compare the stats of the Warboss and Boyz",
+              "Why is its save better?", "A Warboss charges 5 Intercessors. How many wounds are lost?",
+              "How does the Strength characteristic work?", "What is Toughness?",
+              "How many Command Points does each player gain?", "Which enhancements can it take, for how many points?"):
+        assert not _asks_for_facts(q), q
+    assert not _asks_for_facts("What does the Warboss's Might Is Right ability do to its Strength?", names_unit=True)
+
+
 def test_units_mentioned():
     from wh40k.stats import units_mentioned
     names = [n for n, _ in units_mentioned("A 20-man unit of Death Korps of Krieg, with an attached Krieg Command Squad")]

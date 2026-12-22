@@ -141,6 +141,20 @@ def _chunks_for(ref: str) -> list[dict]:
     return [c for c in chunks if c["title"].lower().replace("‑", "-") == norm]
 
 
+def weapon_ability_rules(names: list[str], already: set[str] | None = None, limit: int = 4) -> str:
+    """Rules text of weapon abilities ("blast", "anti-infantry"), skipping sections in `already` (updated).
+    Worked examples are left out: the model copies their numbers ([BLAST 2]'s "four additional dice" for plain [BLAST])."""
+    already = already if already is not None else set()
+    out = []
+    for name in names:
+        title = "[anti]" if name.startswith("anti-") else f"[{name}]"
+        for c in _chunks_for(title):
+            if c["section"] not in already and len(out) < limit:
+                already.add(c["section"])
+                out.append(format_chunk({**c, "text": re.sub(r"\s*\bExamples?:.*", "", c["text"], flags=re.S)}))
+    return "\n\n".join(out)
+
+
 def definitions_for(text: str, already: set[str] | None = None, limit: int = MAX_DEFINITIONS) -> str:
     """Rules text defining the terms used in `text`, skipping refs in `already` (which is updated)."""
     already = already if already is not None else set()

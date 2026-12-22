@@ -65,6 +65,20 @@ def test_glossary_attached_units():
     assert "19.01" in d and "19.02" in d
 
 
+def test_rules_of_the_weapon_asked_about():
+    asked = lambda q, unit="Leman Russ Battle Tank": stats.asked_weapon_abilities(q, unit, None)  # noqa: E731
+    assert asked("What is the profile of the Leman Russ battle cannon?") == ["blast"]
+    assert asked("How good are plasma cannons?") == ["blast", "hazardous"]
+    assert asked("What does the heavy bolter do?") == ["sustained hits"]
+    assert asked("What are the Toughness and Save of a Leman Russ Battle Tank?") == []
+    assert asked("anything", "No Such Unit At All") == []
+    seen = set()
+    text = rules.weapon_ability_rules(["blast", "sustained hits", "anti-infantry", "no such ability"], seen)
+    assert seen == {"24.05", "24.36", "24.03"} and "24.05" in text
+    assert "every five models" in text and "Example" not in text and "12 models" not in text
+    assert rules.weapon_ability_rules(["blast"], seen) == ""        # once per question
+
+
 def test_wargear_marked_optional_or_default():
     krieg = stats.unit_datasheet("Death Korps of Krieg", "Astra Militarum")
     assert "[Wargear – OPTIONAL, only if the unit takes it] Death Korps Medi-pack" in krieg

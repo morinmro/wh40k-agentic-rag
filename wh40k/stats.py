@@ -273,6 +273,26 @@ def unit_datasheet(name: str, faction: str | None = None, include_ability_text: 
     return "\n\n".join(parts)
 
 
+def asked_weapon_abilities(question: str, unit: str, faction: str | None = None) -> list[str]:
+    """Abilities of the unit's weapons that `question` names, without their values: ["blast", "sustained hits"].
+    The unit's own words are optional: "battle cannon" finds the "Leman Russ battle cannon" of a Leman Russ."""
+    best, _ = _resolve_unit(unit, faction)
+    if not best:
+        return []
+    asked = {w for word in normalize_name(question).split() for w in (word, word.removesuffix("s"))}
+    unit_words = set(normalize_name(best["name"]).split())
+    out = []
+    for w in _rows("SELECT name, description FROM datasheets_wargear WHERE datasheet_id = ?", (best["id"],)):
+        words = set(normalize_name(re.split(r"\s[–-]\s", w["name"] or "")[0]).split())     # "Plasma cannon – standard"
+        if not words or not (words - unit_words or words) <= asked:
+            continue
+        for a in (w["description"] or "").split(","):
+            a = re.sub(r"\s+(?:\d*D?\d+)\+?$", "", a.split(":")[0].strip(), flags=re.I).lower()
+            if a and a != "-" and a not in out:
+                out.append(a)
+    return out
+
+
 # ---------------------------------------------------------------- stratagems / abilities / enhancements
 
 def _like(term: str) -> str:

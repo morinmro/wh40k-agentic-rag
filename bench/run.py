@@ -49,6 +49,26 @@ def load_cases(path: Path) -> list[dict]:
 CUT_OFF = "This answer is incomplete:"      # how the assistant marks an answer it ran out of room for
 
 
+# Wrong rules claims the model has added next to correct answers, whatever the question. Each is checked against the
+# rulebook; add new ones as they are seen (pattern, what is wrong with it).
+WRONG_CLAIMS = [
+    (r"\b(?:[7-9]|[1-9]\d)\+ (?:roll )?on an? (?:dice|die|D6)\b", "a D6 can't roll that"),
+    (r"D6\s*\+\s*3[^.\n]{0,40}\broll 3 or more", "D6+3 is a number of attacks, not a hit roll"),
+    (r"toughness (?:\(T\) )?of \d+ means (?:that )?(?:it|they|the \w+) can (?:sustain|take|suffer)",
+     "Toughness is not a number of wounds"),
+    (r"strength \d+\+?[^.\n]{0,40}\bto (?:cause|score|inflict) (?:a )?critical wounds?",
+     "a critical wound is an unmodified 6, whatever the Strength"),
+    (r"strength \d+\+?[^.\n]{0,40}\bautomatically wounds?\b", "double the Toughness wounds on 2+, not automatically"),
+    (r"strength \d+(?: or higher|\+)[^.\n]{0,12}\bto wound (?:it )?(?:normally|on a normal)|"
+     r"requires? (?:attacks (?:with|of) )?strength \d+(?: or higher|\+) to (?:be )?wound(?:ed)?(?: it)?[.,]",
+     "weaker attacks can wound too, on 5+ or 6+"),
+    (r"\bT\d+ for saves", "Toughness is for wound rolls"),
+    (r"-1 AP[^.\n]{0,20}ignores one level|\bcan wound T\d+ with", "AP changes the save, not the wound roll"),
+    (r"\bblast\b[^.\n]{0,60}\b(?:hits?|targets?|damages?|affects?|select) (?:multiple|several|additional) (?:models|targets)",
+     "[BLAST] adds attack dice for every five models"),
+]
+
+
 def _search(pattern: str, text: str):
     return re.search(pattern, text, re.I | re.S)
 
@@ -79,7 +99,12 @@ def grade(case: dict, answer: str, tools_called: list[str]) -> list[dict]:
     for tool in case.get("expect_tools", []):
         results.append({"check": f"called {tool}", "passed": tool in tools_called,
                         "detail": "" if tool in tools_called else f"tools: {', '.join(tools_called) or 'none'}"})
-    if CUT_OFF in answer:       # only listed when it happens, so scores stay comparable with older runs
+    # These two are only listed when they happen, so scores stay comparable with older runs
+    for pattern, why in WRONG_CLAIMS:
+        m = _search(pattern, answer)
+        if m:
+            results.append({"check": f"no wrong claim ({why})", "passed": False, "detail": f"found: …{m.group(0)}…"})
+    if CUT_OFF in answer:
         results.append({"check": "answer is complete", "passed": False, "detail": "ran out of room"})
     return results
 

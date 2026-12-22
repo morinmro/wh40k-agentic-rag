@@ -142,22 +142,23 @@ def test_small_window_still_gets_a_lookup(make_bot, monkeypatch):
 
 
 def test_calculator_figures_carried_to_the_follow_up(make_bot):
-    bot = make_bot(["Two die.", "More die."])
+    bot = make_bot(["Two die."] + ["More die."] * 3)     # asked again for the calculator, see test_what_if...
     bot.ask("First")
     bot._last_calc = "RESULT: on average 2.20 of 5 models destroyed"
     bot.ask("What if they were not in cover?")
-    assert "<previous_calculation>\nRESULT: on average 2.20" in bot.client.calls[-1].messages[-1][1]
+    assert "<previous_calculation>\nRESULT: on average 2.20" in bot.client.calls[1].messages[-1][1]
 
 
 def test_follow_up_is_told_which_unit_was_discussed(make_bot, monkeypatch):
     """Seen with the real model: "What is that unit's Toughness?" was answered with "which unit?"."""
     monkeypatch.setattr(agent.stats, "units_mentioned",
                         lambda q: [(n, ["Orks"]) for n in ("Warboss", "Boyz") if n in q])
-    bot = make_bot(["a", "b", "c", "d"])
+    bot = make_bot([])
     prompts = []
     for q in ("How strong is a Warboss?", "What is that unit's Toughness?", "And for Boyz?", "Can it advance?"):
+        bot.client = FakeOllama([["Sheet"], "An answer."])
         bot.ask(q)
-        prompts.append(bot.client.calls[-1].messages[-1][1])
+        prompts.append(bot.client.calls[0].messages[-1][1])
     assert "units_discussed_before" not in prompts[0] and "units_discussed_before" not in prompts[2]
     assert "<units_discussed_before>Warboss (Orks)." in prompts[1]
     assert "<units_discussed_before>Boyz (Orks)." in prompts[3]
@@ -165,6 +166,44 @@ def test_follow_up_is_told_which_unit_was_discussed(make_bot, monkeypatch):
     bot.client.script = ["e"]
     bot.ask("Can it advance?")
     assert "units_discussed_before" not in bot.client.calls[-1].messages[-1][1]
+
+
+def test_facts_must_be_looked_up(make_bot):
+    """Seen in the benchmark: "costs 85 points" (it is 150), answered without any lookup."""
+    question = "How many points does that squad cost?"
+    bot = make_bot(["It costs 85 points.", ["Squad"], "It costs 150 points."])
+    events = []
+    assert bot.ask(question, events.append) == "It costs 150 points."
+    assert "draft_clear" in [e.kind for e in events]            # the made-up figure is taken off the screen
+    first, *_, last = bot.client.calls
+    assert not any("answer_format" in (c or "") for _, c in first.messages)     # must not discourage the lookup
+    assert last.messages[-1][0] == "tool" and last.messages[-1][1].endswith("</answer_format>")
+    bot = make_bot([["Rule"], "Because of the rule."])
+    bot.ask("Why does cover help?")
+    assert not any("answer_format" in (c or "") for _, c in bot.client.calls[-1].messages)
+
+
+def test_a_model_that_never_looks_up_still_answers(make_bot):
+    bot = make_bot(["85 points."] * 3)
+    assert bot.ask("How many points does that squad cost?") == "85 points."
+
+
+def test_what_if_reruns_the_calculator(make_bot, monkeypatch):
+    """Seen in the benchmark: "What if they were in cover?" repeated the old result."""
+    monkeypatch.setitem(agent.TOOLS, "calculate_attack", lambda **k: "ATTACK CALCULATION\nRESULT: on average 1.47 of 5")
+    call = [ollama.Message.ToolCall(function=ollama.Message.ToolCall.Function(name="calculate_attack", arguments={}))]
+    bot = make_bot(["First result."])
+    bot.ask("First")
+    bot._last_calc = "RESULT: on average 2.20 of 5"
+    replies = iter([("Still 2.2.", None), ("", call), ("Now 1.5.", None)])
+
+    def chat(**kwargs):
+        text, calls = next(replies)
+        return iter([SimpleNamespace(message=ollama.Message(role="assistant", content=text, tool_calls=calls),
+                                     done_reason="stop", prompt_eval_count=3000)])
+    bot.client = SimpleNamespace(chat=chat)
+    answer = bot.ask("What if they were in cover?")
+    assert answer.startswith("Now 1.5.") and "RESULT: on average 1.47" in answer
 
 
 def test_new_conversation_forgets_everything(make_bot):

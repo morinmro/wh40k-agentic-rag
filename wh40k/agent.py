@@ -48,6 +48,31 @@ def _is_attack_scenario(question: str) -> bool:
         and not _GIVEN_ROLL.search(question)
 
 
+# A question that only asks for values on a datasheet: "What Toughness does that tank have?", "How many points is...".
+_FACTS = re.compile(r"^(?:and |so |ok,? )?(?:what|which|how many|how much|does|do|has|have)\b.*\b(?:toughness|saves?|wounds|"
+                    r"leadership|movement|move|objective control|points?|cost|profile|stats?|characteristics?|range|"
+                    r"strength|damage|ballistic skill|weapon skill)\b", re.I | re.S)
+_WANTS_EXPLANATION = re.compile(r"\b(?:why|explain|how do(?:es)?|work|mean|compare|versus|vs|better|best|roll|happens?|if|when|"
+                                r"against|need|reviv\w*|below|starting strength|abilit\w+|command|stratagems?|"
+                                r"detachments?|enhancements?|rules?)\b|\[", re.I)
+# ... of something in particular, unlike "What is Toughness?"
+_ONE_THING = re.compile(r"\b(?:its?|their|they|that|this|those|these|profile|points)\b", re.I)
+
+
+def _asks_for_facts(question: str, names_unit: bool = False) -> bool:
+    """A question answered by reading values off a datasheet, with nothing to explain."""
+    return bool(_FACTS.search(question.strip())) and not _WANTS_EXPLANATION.search(question) and \
+        (names_unit or bool(_ONE_THING.search(question)))
+
+
+# "What if they were in cover?" after a calculation: the same attack again, with something changed.
+_WHAT_IF = re.compile(r"\b(?:what if|and if|suppose|same (?:again|attack|thing) but)\b|^if\b", re.I)
+
+# Added to lookup results, not to the question: there it also talked the model out of looking anything up.
+FACTS_ONLY = ("\n\n<answer_format>The question asks for facts. Reply with only the facts asked for, then stop: no notes, "
+              "and nothing about what a value means or does in the game.</answer_format>")
+
+
 def _announces_action(text: str) -> bool:
     """True if a message that made no tool call ends by announcing one ("Let me search for their units:")."""
     tail = text.strip()[-300:]
@@ -405,6 +430,14 @@ class Assistant:
             defs = rules.definitions_for(result, self._defined)
             if defs:
                 result += "\n\nRULES DEFINITIONS for terms used above (apply them exactly):\n" + defs
+        if name == "get_unit_datasheet":
+            # The model explains a weapon's abilities even when told not to, and from memory it gets them wrong
+            # ("Blast can target multiple models"), so the weapon asked about comes with its ability rules.
+            abilities = stats.asked_weapon_abilities(self._question, args.get("unit_name") or "", args.get("faction"))
+            text = rules.weapon_ability_rules(abilities, self._defined)
+            if text:
+                result += "\n\nRULES for the abilities of the weapon asked about (if you mention what they do, use " \
+                          "only this text):\n" + text
         return result
 
     @staticmethod
@@ -492,6 +525,9 @@ class Assistant:
         if self.prefetch:
             ctx = rules.rules_context(question, k=self.prefetch)
             content += f"\n\n<prefetched_rules>\n{ctx}\n</prefetched_rules>"
+        facts_only = _asks_for_facts(question, bool(units))
+        if self._last_calc and _WHAT_IF.search(question):
+            self._scenario = True
         if self._turns:
             content += ("\n\n<note>Lookup results from earlier questions are no longer shown. Look up again anything "
                         "you need for this question; do not answer from memory.</note>")
@@ -499,7 +535,7 @@ class Assistant:
                 content += f"\n\n<previous_calculation>\n{self._last_calc}\n</previous_calculation>"
         self.messages.append({"role": "user", "content": content})
 
-        nudges = 0
+        nudges, looked_up = 0, False
         think, retried = self.think, False
         for round_no in range(MAX_TOOL_ROUNDS + 2 + MAX_NUDGES):
             limit = NUM_CTX - (THINK_ROOM if think else ANSWER_ROOM)
@@ -538,6 +574,15 @@ class Assistant:
                                       "This is an attack scenario. Do not estimate the outcome yourself: call "
                                       "calculate_attack now, then answer from its report."})
                 continue
+            if not msg.tool_calls and nudges < MAX_NUDGES and allow_tools and facts_only and not looked_up:
+                # Values given without looking them up come from the model's memory (seen: 85 points instead of 150)
+                nudges += 1
+                emit(Event("draft_clear", ""))
+                emit(Event("tool_call", "answered without a lookup; asking for one", "agent"))
+                self.messages.append({"role": "user", "content":
+                                      "You have not looked this up. Never answer from memory: call get_unit_datasheet (or "
+                                      "query_database) now, then answer from its result."})
+                continue
             if not msg.tool_calls and nudges < MAX_NUDGES and allow_tools and _announces_action(msg.content or ""):
                 # The model said what it would do next ("Let me search for...:") but made no tool call.
                 # Ask it to carry on instead of returning that as the answer.
@@ -561,6 +606,8 @@ class Assistant:
                 emit(Event("tool_call", ", ".join(f"{k}={v!r}" for k, v in args.items()), name))
                 result = self._call_tool(name, args)
                 emit(Event("tool_result", result, name))
-                self.messages.append({"role": "tool", "content": result, "tool_name": name})
+                looked_up = True
+                self.messages.append({"role": "tool", "content": result + (FACTS_ONLY if facts_only else ""),
+                                      "tool_name": name})
 
         return "(No answer: tool-call limit reached.)"

@@ -48,6 +48,24 @@ def test_cut_off_answer_fails():
     assert not passed("conversation-follow-up", good + "\n\n" + INCOMPLETE_NOTE)
 
 
+def test_wrong_rules_claims_fail():
+    """Sentences the assistant really added after a correct answer."""
+    good = "The Leman Russ Battle Tank has Toughness 11 and 13 wounds."
+    assert passed("conversation-follow-up", good)
+    for claim in ("requiring an 11+ roll on a D6 to be destroyed",
+                  "Toughness of 11 means it can sustain 13 wounds",
+                  "it requires attacks with Strength 22+ to automatically wound it",
+                  "it requires attacks with Strength 22+ (double the Toughness) to cause critical wounds",
+                  "it requires attacks with Strength 12 or higher to wound it normally",
+                  "the attached unit would use T4 for saves",
+                  "The -1 AP means it ignores one level of armor (e.g., can wound T8 with a 5+)",
+                  "The Blast ability means the attack can hit multiple models in the target unit"):
+        assert not passed("conversation-follow-up", f"{good} {claim}."), claim
+    for right in ("Strength 22+ wounds it on 2+", "It takes Strength 22 or higher to wound it on a 2+", "[BLAST] adds one attack for every five models in the target unit",
+                  "It has a 4+ invulnerable save, rolled on a D6", "An unmodified wound roll of 6 is a critical wound"):
+        assert passed("conversation-follow-up", f"{good} {right}."), right
+
+
 def test_necron_text_comparison_bug_fails():
     # The early SQL answer that compared T as text and listed every Necron unit
     wrong = "Necron units with Toughness 12+: Monolith, Obelisk, Necron Warriors, Immortals, Tesseract Vault, " \
