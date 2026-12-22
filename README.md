@@ -48,21 +48,21 @@ flowchart LR
 
 Model `qwen3.5:9b`, 16k context, on a consumer GPU (88% of the model in VRAM), real rulebook and datasheets.
 
-**End-to-end answers** (`bench/run.py`, 28 questions; a question passes only if every check passes):
+**End-to-end answers** (`bench/run.py`, 29 questions; a question passes only if every check passes):
 
 | Category | What it tests | Passed | Check score | Median time |
 |---|---|---|---|---|
-| lookup | stats, points, profiles, leaders, detachments | 9/9 | 100% | 35 s |
-| rules | core rules, rules updates, multi-step rules reasoning | 9/10 | 96% | 27 s |
-| scenario | "X shoots/fights Y" through the attack calculator | 4/4 | 100% | 63 s |
-| sql | free-form database question | 1/1 | 100% | 29 s |
-| conversation | follow-ups and long chats: "that unit", "what if they were in cover?" | 4/4 | 100% | 42 s |
-| **overall** | | **27/28** | 98% | 35 s |
+| lookup | stats, points, profiles, leaders, detachments | 9/9 | 100% | 34 s |
+| rules | core rules, rules updates, multi-step rules reasoning | 10/10 | 100% | 26 s |
+| scenario | "X shoots/fights Y" through the attack calculator | 5/5 | 100% | 59 s |
+| sql | free-form database question | 1/1 | 100% | 27 s |
+| conversation | follow-ups and long chats: "that unit", "what if they were in cover?" | 4/4 | 100% | 40 s |
+| **overall** | | **29/29** | 100% | 36 s |
 
-The one failure, `krieg-revive` (passed 3 of 21 recorded runs), is a **reasoning** limit, not a retrieval one. The
-tool results contain every fact needed: the attached unit's Starting Strength, the optional medi-pack, and the upgrade
-for two of them. But the answer needs four inferences chained into a conditional answer, which the 9B model rarely
-completes.
+A perfect run is partly luck: `krieg-revive` passed this time, but only in 4 of 22 recorded runs, so 28/29 is the more
+typical result. Its failures are a **reasoning** limit, not a retrieval one. The tool results contain every fact
+needed: the attached unit's Starting Strength, the optional medi-pack, and the upgrade for two of them. But the answer
+needs four inferences chained into a conditional answer, which the 9B model rarely completes.
 
 Problems found by reading the answers and tool calls, not just the scores, and how they were fixed:
 
@@ -73,8 +73,10 @@ Problems found by reading the answers and tool calls, not just the scores, and h
 | In long chats, answers stopped mid-sentence | Every earlier lookup stayed in the context window until it was full | Earlier lookups are dropped, room is kept for the answer, and a cut-off answer is retried |
 | Correct stats followed by invented rules ("Toughness 6 means it can sustain 6 wounds") | Every answer was told to end with an explanation | Questions that only ask for values get only the values; a weapon asked about comes with its ability rules |
 | A points cost given from memory, and wrong | Told to be brief, the model skipped the lookup | An answer without a lookup is refused |
+| "3x Heavy Bolters" was calculated with one heavy bolter | The model dropped the number when calling the calculator | Weapon numbers are read from the question in code and override the model's |
+| Correct attack results explained wrongly ("cover worsens the save", wounds given as kills) | The model had to interpret a table of averages | The calculator writes the result and the breakdown itself; the model passes them on |
 
-The last two show a pattern: with a model this size, putting the right fact or a short reminder next to the data works
+These show a pattern: with a model this size, putting the right fact or a short reminder next to the data works
 better than another instruction in the system prompt. Adding general instructions there appeared to make an unrelated
 rules question worse, so they were taken out again.
 
@@ -99,10 +101,11 @@ where the 9B model is weakest. The rulebook states no "specific beats general" p
 the case isn't prompted around.
 
 What the numbers say, and what they don't:
-- The question sets are small (28 end-to-end, 35 retrieval), so a single case moves a score by 3-4 points.
+- The question sets are small (29 end-to-end, 35 retrieval), so a single case moves a score by 3-4 points.
   Answers also vary between runs; `--repeat` measures that.
 - A pass means the required facts are there and no known wrong claim is. It doesn't vouch for every sentence: the
-  explanations in rules and scenario answers can still contain a wrong detail the checks don't know about.
+  explanations the model writes itself, mainly in rules answers and "why" questions, can still contain a wrong detail the checks
+  don't know about.
 - The hybrid keyword boosts were tuned while building the assistant, against end-to-end failures. On the
   separate retrieval set they don't beat plain embeddings: they fix some questions and push others out of the
   top 5 (e.g. a one-sentence section loses to a longer one whose title shares the question's words). Tuning
@@ -306,10 +309,14 @@ Safeguards in code against common small-model mistakes:
 - **Unfinished answers**: if the model ends with an announcement like "Let me search for…:" instead of a tool call,
   it's told to continue. When it runs out of lookups, it's told to answer with what it has.
 
-For scenario questions, two things don't depend on the language model:
+For scenario questions, three things don't depend on the language model:
 - **Scenario hints**: plain-English facts in your question ("charges", "10 inches away", "in cover",
-  "remained stationary", "on an objective") are read in code and passed to the calculator, even if the model
-  forgets them.
+  "remained stationary", "on an objective", "half distance") and weapon numbers ("3x heavy bolters") are read in code
+  and passed to the calculator, even if the model forgets them.
+- **The explanation**: the calculator writes the one-sentence result and a breakdown per weapon: what it needed to roll
+  and why, what its abilities did, and the spread of results. The words come from the same tables the simulation uses,
+  and a test recomputes the averages from the printed rolls. The model only passes the result on and answers anything
+  else in the question.
 - **Exact figures**: the calculator's key lines (weapons, situation, average result, probabilities, and which
   abilities were and weren't applied) are appended to every scenario answer word for word, under
   "Calculator output (exact figures)".
@@ -343,7 +350,7 @@ and full answers. It also records how much of the model was on the GPU. Add `--d
 `demo/questions.yaml` against the demo dataset instead.
 
 **Current standing**: see [Results](#results). Results vary between runs, so use `--repeat` before trusting a
-single pass or fail. The weakest case is `krieg-revive`, a multi-step rules question that passed 3 of 21
+single pass or fail. The weakest case is `krieg-revive`, a multi-step rules question that passed 4 of 22
 recorded runs, and 1 of 3 with `--think`.
 
 **Retrieval benchmark.** `bench/retrieval.py` scores the rules search on its own, with no chat model involved.
