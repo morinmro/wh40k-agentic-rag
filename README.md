@@ -48,25 +48,35 @@ flowchart LR
 
 Model `qwen3.5:9b`, 16k context, on a consumer GPU (88% of the model in VRAM), real rulebook and datasheets.
 
-**End-to-end answers** (`bench/run.py`, 24 questions; a question passes only if every check passes):
+**End-to-end answers** (`bench/run.py`, 28 questions; a question passes only if every check passes):
 
 | Category | What it tests | Passed | Check score | Median time |
 |---|---|---|---|---|
-| lookup | stats, points, profiles, leaders, detachments | 9/9 | 100% | 36 s |
-| rules | core rules, rules updates, multi-step rules reasoning | 8/10 | 95% | 27 s |
+| lookup | stats, points, profiles, leaders, detachments | 9/9 | 100% | 35 s |
+| rules | core rules, rules updates, multi-step rules reasoning | 9/10 | 96% | 27 s |
 | scenario | "X shoots/fights Y" through the attack calculator | 4/4 | 100% | 63 s |
-| sql | free-form database question | 1/1 | 100% | 27 s |
-| **overall** | | **22/24** | 98% | 36 s |
+| sql | free-form database question | 1/1 | 100% | 29 s |
+| conversation | follow-ups and long chats: "that unit", "what if they were in cover?" | 4/4 | 100% | 42 s |
+| **overall** | | **27/28** | 98% | 35 s |
 
-The two failures in this run were traced by reading every tool call and answer:
-- `krieg-revive` (passes about one run in three) is a **reasoning** limit, not a retrieval one. The tool results
-  contain every fact needed: the attached unit's Starting Strength, the optional medi-pack, and the upgrade for
-  two of them. But the answer needs four inferences chained into a conditional answer, which the 9B model rarely
-  completes.
-- `devastating-intercessors` was a **pipeline bug**. The agent's attack-scenario check read "one attack scores a
-  critical wound against an Intercessor Squad" as a whole attack to simulate. It forced a calculator call, and the
-  figures it returned had nothing to do with the question. Questions that state a dice result are now excluded,
-  and the case has passed 3/3 since.
+The one failure, `krieg-revive` (passed 3 of 21 recorded runs), is a **reasoning** limit, not a retrieval one. The
+tool results contain every fact needed: the attached unit's Starting Strength, the optional medi-pack, and the upgrade
+for two of them. But the answer needs four inferences chained into a conditional answer, which the 9B model rarely
+completes.
+
+Problems found by reading the answers and tool calls, not just the scores, and how they were fixed:
+
+| Seen | Cause | Fix |
+|---|---|---|
+| A rules question about one critical wound was answered with unrelated casualty figures | The attack-scenario check took it for a whole attack to simulate | Questions that state a dice result are excluded |
+| "D6+3 (roll 3D6 and add 3)" | The model misreads dice notation | Datasheets spell out their dice values with range and average |
+| In long chats, answers stopped mid-sentence | Every earlier lookup stayed in the context window until it was full | Earlier lookups are dropped, room is kept for the answer, and a cut-off answer is retried |
+| Correct stats followed by invented rules ("Toughness 6 means it can sustain 6 wounds") | Every answer was told to end with an explanation | Questions that only ask for values get only the values; a weapon asked about comes with its ability rules |
+| A points cost given from memory, and wrong | Told to be brief, the model skipped the lookup | An answer without a lookup is refused |
+
+The last two show a pattern: with a model this size, putting the right fact or a short reminder next to the data works
+better than another instruction in the system prompt. Adding general instructions there appeared to make an unrelated
+rules question worse, so they were taken out again.
 
 **Retrieval only** (`bench/retrieval.py`, 35 player-style questions, each labelled with the sections that answer
 it):
@@ -77,22 +87,22 @@ it):
 | embeddings only | 77% | 91% | 0.84 |
 | keywords only | 51% | 64% | 0.57 |
 
-**Demo dataset** (invented rulebook and units, reproducible by anyone): end to end 16/16 (lookup 6/6, rules 6/6,
-attack scenarios 3/3, SQL 1/1; median 14 s per answer). Retrieval on its 64-chunk rulebook: hybrid hit@1 88%,
+**Demo dataset** (invented rulebook and units, reproducible by anyone): end to end 15/16 (lookup 6/6, rules 5/6,
+attack scenarios 3/3, SQL 1/1; median 13 s per answer). Retrieval on its 64-chunk rulebook: hybrid hit@1 88%,
 recall@5 100%, MRR 0.94 (embeddings only 92% / 100% / 0.96, keywords only 68% / 82% / 0.77). The demo is small
 and was written alongside its questions, so treat it as a working example rather than a measure of quality.
-Later runs found two misses:
-- `bastion-cannon` was a formatting problem, now fixed. The datasheet tool printed BS as `4` while saves read
-  `2+`, and the model copied it.
-- `devastating-one-model` is a known **model limitation**, left as it is. It passes about half the time. Rule
-  24.10 ("one model per Critical Wound; any excess is lost") is the top search result, yet the model sometimes
-  applies the general mortal-wounds rule (06.02, damage carries over) instead. Telling the specific rule from the
-  general one is where the 9B model is weakest. The rulebook states no "specific beats general" principle for
-  the prompt to cite, so the case isn't prompted around.
+
+The miss, `devastating-one-model`, is a known **model limitation**, left as it is. It passes about half the time. Rule
+24.10 ("one model per Critical Wound; any excess is lost") is the top search result, yet the model sometimes applies
+the general mortal-wounds rule (06.02, damage carries over) instead. Telling the specific rule from the general one is
+where the 9B model is weakest. The rulebook states no "specific beats general" principle for the prompt to cite, so
+the case isn't prompted around.
 
 What the numbers say, and what they don't:
-- The question sets are small (24 end-to-end, 35 retrieval), so a single case moves a score by 3-4 points.
+- The question sets are small (28 end-to-end, 35 retrieval), so a single case moves a score by 3-4 points.
   Answers also vary between runs; `--repeat` measures that.
+- A pass means the required facts are there and no known wrong claim is. It doesn't vouch for every sentence: the
+  explanations in rules and scenario answers can still contain a wrong detail the checks don't know about.
 - The hybrid keyword boosts were tuned while building the assistant, against end-to-end failures. On the
   separate retrieval set they don't beat plain embeddings: they fix some questions and push others out of the
   top 5 (e.g. a one-sentence section loses to a longer one whose title shares the question's words). Tuning
@@ -230,9 +240,14 @@ question ──► prefetch top rules passages (hybrid search)
   ability and stratagem searches also match detachment names. Detachment rules come from the datasheet data, not
   the rulebook PDFs.
 - **Datasheet output** marks each wargear ability as *in default loadout* or *OPTIONAL*, so answers about medi-packs,
-  vox-casters and similar gear can be given conditionally.
+  vox-casters and similar gear can be given conditionally. Dice values are spelled out ("D6+3 = roll one D6, then add 3
+  to the result (4 to 9, average 6.5)"), and when the question names a weapon, the rules of that weapon's abilities are
+  attached from the rules index.
 - **Agent** (`wh40k/agent.py`): a tool-calling loop on the local model. The model can make up to 6 rounds of
   tool calls. Raw SQL is limited to single `SELECT`s on a read-only connection.
+- **Conversation memory** (`Assistant` in `wh40k/agent.py`): earlier questions and answers are kept, but not the lookup
+  results behind them, which would fill the context window within a few questions. Follow-ups are told which units and
+  which calculation came before. Token use is tracked, and lookups stop while there is still room to answer.
 
 ## Setup
 
@@ -282,6 +297,12 @@ Safeguards in code against common small-model mistakes:
   Without this, it sometimes searched for "Death Korps of Krieg" as a faction and then invented answers.
 - **Attack scenarios must use the calculator**: if the model answers one without calling `calculate_attack`, it's
   sent back to call it, so it never estimates outcomes itself.
+- **"What if…?" after a calculation** ("What if they were in cover?") counts as an attack scenario too, so the
+  calculator runs again instead of the old result being repeated.
+- **Values must be looked up**: if a question asks for a stat, points cost or profile and the model answers without a
+  lookup, it's sent back to do one.
+- **Cut-off answers**: if the context window fills up mid-answer, the answer is retried once with more room. If that
+  fails too, it's marked as incomplete.
 - **Unfinished answers**: if the model ends with an announcement like "Let me search for…:" instead of a tool call,
   it's told to continue. When it runs out of lookups, it's told to answer with what it has.
 
@@ -297,15 +318,16 @@ Scenario answers are only as good as the stated situation. Mention range (half r
 whether the attacker moved (Heavy), cover, charges, attached leaders and the weapons fired. Anything you leave
 out uses the default: not in half range, moved, no cover, default loadout.
 
-In interactive mode, follow-up questions keep the conversation. `/reset` clears it and `/quit` exits.
+In interactive mode, follow-up questions keep the conversation ("What is that unit's Toughness?"). `/reset` clears it and `/quit` exits.
 
 Environment overrides: `WH40K_CHAT_MODEL`, `WH40K_EMBED_MODEL`, `WH40K_NUM_CTX` (default 16384), `OLLAMA_HOST`.
 
 ## Benchmark
 
-`bench/questions.yaml` holds questions with checked correct answers: lookups, SQL, core rules and attack
-scenarios. Each question has regex checks such as "must mention 26 and D3+1" or "must NOT say 0 models are
-revived", or a calculator number with a tolerance. `bench/run.py` runs them through the assistant and grades them:
+`bench/questions.yaml` holds questions with checked correct answers: lookups, SQL, core rules, attack
+scenarios and conversations (`after:` lists the questions asked first in the same chat). Each question has regex checks such as "must mention 26 and D3+1" or "must NOT say 0 models are
+revived", or a calculator number with a tolerance. Wrong rules claims seen in earlier answers (`WRONG_CLAIMS` in
+`bench/run.py`) and cut-off answers fail any question. `bench/run.py` runs them through the assistant and grades them:
 
 ```
 python bench/run.py                                  # everything, current settings
@@ -321,8 +343,8 @@ and full answers. It also records how much of the model was on the GPU. Add `--d
 `demo/questions.yaml` against the demo dataset instead.
 
 **Current standing**: see [Results](#results). Results vary between runs, so use `--repeat` before trusting a
-single pass or fail. The weakest case is `krieg-revive`, a multi-step rules question that passes about 1 run in 3
-with or without `--think`.
+single pass or fail. The weakest case is `krieg-revive`, a multi-step rules question that passed 3 of 21
+recorded runs, and 1 of 3 with `--think`.
 
 **Retrieval benchmark.** `bench/retrieval.py` scores the rules search on its own, with no chat model involved.
 `bench/retrieval.yaml` (or `demo/retrieval.yaml` with `--demo`) lists questions worded the way players ask them,
@@ -357,6 +379,7 @@ answer must contain, and the specific wrong answer you have seen it give.
 | `bench/retrieval.yaml`, `bench/retrieval.py` | Retrieval-only benchmark (hit@1, recall@k, MRR) |
 | `demo/` | Invented demo dataset: generator, rulebook text, demo benchmark questions |
 | `tests/test_bench.py` | Checks the grader against real right and wrong answers |
+| `tests/test_conversation.py` | Long chats, cut-off answers, follow-ups and required lookups, with a stand-in for the model |
 | `tests/test_ui.py` | GUI logic: form handling, results, wording in both modes, sources |
 | `tests/test_detachments.py` | Detachment lookups, search fallbacks, SQL filter |
 | `wh40k/agent.py` | System prompt, tools and the tool-calling loop |
