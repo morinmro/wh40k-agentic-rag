@@ -287,6 +287,64 @@ def test_extra_invuln_or_fnp_only_when_better():
     assert [g.fnp for g in load_target("Intercessor Squad", models=5, fnp=6).groups] == [6, 6]
 
 
+def _breakdown(weapon, target, **situation):
+    from wh40k.combat import breakdown
+    sit = Situation(**situation)
+    res = simulate([weapon], target, sit)
+    return breakdown([weapon], [sit], target, res, []), res["per_weapon"][0]
+
+
+def _gun(abilities="", **changes):
+    values = dict(name="Gun", kind="Ranged", range_in=24, attacks=Dice.parse("4"), skill=4, strength=5, ap=-1,
+                  damage=Dice.parse("1"), abilities=parse_abilities(abilities), count=2) | changes
+    return Weapon(**values)
+
+
+def _squad(count=20, **changes):
+    values = dict(name="Trooper", count=count, toughness=5, wounds=10, save=3, invuln=None, fnp=None,
+                  is_character=False) | changes
+    return Target("Squad", [ModelGroup(**values)], {"infantry"})
+
+
+def test_breakdown_rolls_match_the_simulation():
+    """Recompute the averages from the rolls the breakdown prints: the words must agree with the numbers."""
+    import re
+    cases = [(_gun(), _squad(), {}), (_gun(), _squad(), {"cover": True}),
+             (_gun("ignores cover"), _squad(), {"cover": True}),
+             (_gun("twin-linked"), _squad(toughness=9), {}), (_gun("heavy"), _squad(), {"stationary": True}),
+             (_gun(), _squad(), {"reroll_hits": "ones"}), (_gun(), _squad(), {"reroll_hits": "failed", "hit_mod": -1}),
+             (_gun(ap=-3), _squad(invuln=4), {}), (_gun(), _squad(invuln=5), {"cover": True, "ap_mod": -1}),
+             (_gun("anti-infantry 4+"), _squad(toughness=12), {}), (_gun("torrent", skill=None), _squad(), {}),
+             (_gun(), _squad(), {"indirect": True}), (_gun(ap=-6), _squad(), {}),
+             (_gun(), _squad(), {"strength_mod": 1, "wound_mod": 1, "save_mod": 1})]
+
+    def chance(text, verb):
+        need = re.search(rf"{verb} on (\d)\+", text)
+        p = (7 - int(need[1])) / 6
+        return p + (1 - p) * p if "failures" in text else p + p / 6 if "re-rolling 1s" in text else p
+    for gun, squad, situation in cases:
+        text, got = _breakdown(gun, squad, **situation)
+        hit, wound, save = re.search(r"Rolls: (.+)\.$", text, re.M)[1].split("; ")
+        hits = got["attacks"] * (1 if "automatically" in hit else chance(hit, "hits"))
+        wounds = hits * chance(wound, "wounds")
+        unsaved = wounds * (1 if "no save" in save else 1 - chance(save, "saves"))
+        for printed, simulated in ((hits, got["hits"]), (wounds, got["wounds"]), (unsaved, got["unsaved"])):
+            assert abs(printed - simulated) < 0.06, (text, printed, simulated)
+
+
+def test_breakdown_explains_weapon_abilities():
+    assert "made 1 worse by cover" in _breakdown(_gun(), _squad(), cover=True)[0]
+    assert "cover has no effect" in _breakdown(_gun("ignores cover"), _squad(), cover=True)[0]
+    rapid = _gun("rapid fire 2, sustained hits 1")
+    assert "[RAPID FIRE 2] adds 2 attacks for each weapon at half range" in _breakdown(rapid, _squad(), half_range=True)[0]
+    far = _breakdown(rapid, _squad())[0]
+    assert "adds nothing: not within half range" in far and "each hit roll of 6 scores 1 extra" in far
+    assert "[BLAST] adds 4 attacks for each weapon (20 models" in _breakdown(_gun("blast"), _squad())[0]
+    assert "[BLAST] adds nothing" in _breakdown(_gun("blast"), _squad(4))[0]
+    lone = _breakdown(_gun(), _squad(1))[0]
+    assert "of its 10 wounds on average" in lone and "Chance of destroying it" in lone
+
+
 def test_wrong_faction_guess_still_finds_unit():
     t = load_target("Intercessor Squad", models=5)
     name, *_ = select_weapons("Leman Russ Battle Tank", "Space Marines", None, Situation(), None, t)

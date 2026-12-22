@@ -59,9 +59,20 @@ def test_wrong_rules_claims_fail():
                   "it requires attacks with Strength 12 or higher to wound it normally",
                   "the attached unit would use T4 for saves",
                   "The -1 AP means it ignores one level of armor (e.g., can wound T8 with a 5+)",
-                  "The Blast ability means the attack can hit multiple models in the target unit"):
+                  "The Blast ability means the attack can hit multiple models in the target unit",
+                  "The Intercessors have cover, which worsens their save rolls by 1 (from 3+ to effectively 4+)",
+                  "Despite the cover save, the heavy bolters are lethal",
+                  "The target's cover saves reduced the effectiveness of the attack",
+                  "Cover is assumed for the target, worsening BS by 1 (from 4+ to 3+)",
+                  "Sustained Hits doesn't apply (it only triggers on critical hits at full range)",
+                  "The autocannon's [TWIN-LINKED] ability allowed re-rolling failed hit rolls",
+                  "It has CLEAVE 2, meaning it ignores 2 wounds before killing a model"):
         assert not passed("conversation-follow-up", f"{good} {claim}."), claim
-    for right in ("Strength 22+ wounds it on 2+", "It takes Strength 22 or higher to wound it on a 2+", "[BLAST] adds one attack for every five models in the target unit",
+    for right in ("[TWIN-LINKED] lets you re-roll wound rolls, not hit rolls",
+                  "Cover worsens the BS by 1, it does not change the save", "Cover worsens BS from 4+ to 5+",
+                  "Cover worsens the BS characteristic by 1. The save is unaffected",
+                  "hits on 5+ (BS 4+, made 1 worse by cover); wounds on 4+ (S5 against T5); the target saves on 4+",
+                  "Strength 22+ wounds it on 2+", "It takes Strength 22 or higher to wound it on a 2+", "[BLAST] adds one attack for every five models in the target unit",
                   "It has a 4+ invulnerable save, rolled on a D6", "An unmodified wound roll of 6 is a critical wound"):
         assert passed("conversation-follow-up", f"{good} {right}."), right
 

@@ -73,6 +73,14 @@ FACTS_ONLY = ("\n\n<answer_format>The question asks for facts. Reply with only t
               "and nothing about what a value means or does in the game.</answer_format>")
 
 
+# The model explains calculations badly ("cover worsens the save", wounds given as kills), so the calculator writes the
+# explanation (combat.breakdown) and the model only gives the headline.
+HEADLINE_ONLY = ("\n\n<answer_format>Start your answer with this sentence: \"{headline}\" The breakdown above is added under "
+                 "your answer automatically, so do not repeat or explain any of it: nothing about cover, saves, rolls, "
+                 "weapons or weapon abilities. If an ability was NOT applied and could matter, name it in one more "
+                 "sentence. If the question asks for anything else, answer that too. Then stop.</answer_format>")
+
+
 def _announces_action(text: str) -> bool:
     """True if a message that made no tool call ends by announcing one ("Let me search for their units:")."""
     tail = text.strip()[-300:]
@@ -335,11 +343,13 @@ class Assistant:
         self._question, self._calc_reports, self._emit = "", [], (lambda e: None)
         self.calc_analyses = []
         self._defined = set()
+        self._weapons_asked = False
         self.incomplete = False     # the last answer was cut off, even after a retry
         self.reset()
 
     def reset(self):
         self._turns: list[tuple[str, str]] = []     # earlier (question, answer) pairs
+        self._last_breakdown = ""                   # ... and the calculator's explanation of them
         self._last_calc = ""                        # calculator figures behind the latest answer
         self._last_units = ""                       # units named in the latest question that named any
         self._start_conversation()
@@ -391,7 +401,8 @@ class Assistant:
         """Fill in calculate_attack arguments that the question states but the model left out."""
         hints = combat.scenario_hints(self._question)
         added = []
-        mapping = {"charged": "charged", "stationary": "stationary", "cover": "cover", "objective": "objective"}
+        mapping = {"charged": "charged", "stationary": "stationary", "cover": "cover", "objective": "objective",
+                   "half_range": "half_range"}
         for hint, arg in mapping.items():
             if hints.get(hint) and str(args.get(arg)).lower() not in ("true", "1", "yes"):
                 args[arg] = True
@@ -402,7 +413,48 @@ class Assistant:
         if "distance" in hints and args.get("distance_inches") in (None, ""):
             args["distance_inches"] = hints["distance"]
             added.append(f"distance_inches={hints['distance']}")
-        return added
+        return added + self._apply_stated_weapons(args)
+
+    def _apply_stated_weapons(self, args: dict) -> list[str]:
+        """Weapon numbers from the question ("3x heavy bolters"), which the model tends to drop. In a "what if"
+        follow-up, the weapons of the attack it refers to."""
+        attacker, faction, weapons = args.get("attacker") or "", args.get("attacker_faction"), args.get("weapons")
+        stated = combat.stated_weapon_counts(self._question, attacker, faction)
+        before = self._previous_weapons(args) if _WHAT_IF.search(self._question) else []
+        if before and not weapons and not stated:
+            args["weapons"] = before
+            return [f"weapons={before}"]
+        if before:
+            stated = {**combat.stated_weapon_counts("; ".join(before), attacker, faction), **stated}
+        if not stated or not isinstance(weapons, list) or not weapons:
+            return []
+        fixed = combat.with_stated_counts([str(w) for w in weapons], stated)
+        if fixed == weapons:
+            return []
+        args["weapons"] = fixed
+        return [f"weapons={fixed}"]
+
+    def _previous_weapons(self, args: dict) -> list[str]:
+        """["3 Heavy bolter", ...] fired in the previous calculation, if it had the same attacker and model count."""
+        last = self._last_calc.split("\n\n")[-1]
+        who = re.search(r"^Attacker: (.+?) \((\d+) models?\)$", last, re.M)       # no match with an attached leader
+        fired = re.search(r"^Weapons fired: (.+)$", last, re.M)
+        if not who or not fired or who[1].lower() != str(args.get("attacker") or "").lower() or \
+                str(args.get("attacker_models") or who[2]) != who[2] or args.get("attacker_leader"):
+            return []
+        return [re.sub(r"^(\d+)x ", r"\1 ", w.strip()) for w in fired[1].split(";")]
+
+    def _unlisted_weapons(self, args: dict) -> str:
+        """Once per question: refuse to use the default loadout when the question gives weapon numbers."""
+        if self._weapons_asked or args.get("weapons"):
+            return ""
+        stated = combat.stated_weapon_counts(self._question, args.get("attacker") or "", args.get("attacker_faction"))
+        if not stated:
+            return ""
+        self._weapons_asked = True
+        listing = ", ".join(f'"{n} {w}"' for w, n in stated.items())
+        return (f"Not calculated yet: the question says which weapons are fired. Call calculate_attack again with weapons=[{listing}], "
+                f"plus any other weapon the question says is fired.")
 
     def _call_tool(self, name: str, args: dict) -> str:
         fn = TOOLS.get(name)
@@ -412,6 +464,9 @@ class Assistant:
             added = self._apply_scenario_hints(args)
             if added:
                 self._emit(Event("tool_call", "added from the question: " + ", ".join(added), name))
+            refusal = self._unlisted_weapons(args)
+            if refusal:
+                return refusal
         try:
             result = fn(**{k: v for k, v in (args or {}).items() if v is not None})
         except TypeError as e:
@@ -439,6 +494,15 @@ class Assistant:
                 result += "\n\nRULES for the abilities of the weapon asked about (if you mention what they do, use " \
                           "only this text):\n" + text
         return result
+
+    def _for_model(self, result: str) -> str:
+        """A calculator report as the model sees it: the breakdown in words instead of the table of averages."""
+        analysis = self.calc_analyses[-1] if self.calc_analyses else {}
+        if not analysis.get("breakdown") or analysis["report"] != result:
+            return result
+        text = re.sub(r"\nAverages per weapon .*?\n(?=\nRESULT:)", "", result, flags=re.S)
+        text = re.sub(r"^(?:Wounds lost: median|Rules used:).*\n?", "", text, flags=re.M)
+        return f"{text.strip()}\n\n{analysis['breakdown']}" + HEADLINE_ONLY.format(headline=analysis["headline"])
 
     @staticmethod
     def _calculator_summary(report: str) -> str:
@@ -500,6 +564,7 @@ class Assistant:
         self.calc_analyses: list[dict] = []     # structured calculator results for this question (for the GUI)
         self._defined: set[str] = set()
         self._final_prompted = False
+        self._weapons_asked = False
         self.incomplete = False
         self._start_conversation()
         self._scenario = _is_attack_scenario(question)
@@ -532,7 +597,7 @@ class Assistant:
             content += ("\n\n<note>Lookup results from earlier questions are no longer shown. Look up again anything "
                         "you need for this question; do not answer from memory.</note>")
             if self._last_calc:
-                content += f"\n\n<previous_calculation>\n{self._last_calc}\n</previous_calculation>"
+                content += f"\n\n<previous_calculation>\n{self._last_calc}\n{self._last_breakdown}\n</previous_calculation>"
         self.messages.append({"role": "user", "content": content})
 
         nudges, looked_up = 0, False
@@ -595,8 +660,11 @@ class Assistant:
                 answer = (msg.content or "").strip()
                 self._turns.append((question, answer))
                 self._last_calc = "\n\n".join(self._calculator_summary(r) for r in self._calc_reports[-2:])
+                self._last_breakdown = "\n\n".join(a["breakdown"] for a in self.calc_analyses[-2:])
                 if self.incomplete:
                     answer += "\n\n" + INCOMPLETE_NOTE
+                if self._last_breakdown:
+                    answer += "\n\n" + self._last_breakdown
                 if self._last_calc:
                     answer += "\n\n---\nCalculator output (exact figures):\n" + self._last_calc
                 emit(Event("answer", answer))
@@ -607,7 +675,7 @@ class Assistant:
                 result = self._call_tool(name, args)
                 emit(Event("tool_result", result, name))
                 looked_up = True
-                self.messages.append({"role": "tool", "content": result + (FACTS_ONLY if facts_only else ""),
+                self.messages.append({"role": "tool", "content": self._for_model(result) + (FACTS_ONLY if facts_only else ""),
                                       "tool_name": name})
 
         return "(No answer: tool-call limit reached.)"

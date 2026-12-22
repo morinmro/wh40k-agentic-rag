@@ -66,6 +66,12 @@ WRONG_CLAIMS = [
     (r"-1 AP[^.\n]{0,20}ignores one level|\bcan wound T\d+ with", "AP changes the save, not the wound roll"),
     (r"\bblast\b[^.\n]{0,60}\b(?:hits?|targets?|damages?|affects?|select) (?:multiple|several|additional) (?:models|targets)",
      "[BLAST] adds attack dice for every five models"),
+    (r"\bcover\b(?:(?!\bnot\b|n't)[^.\n]){0,60}\b(?:worsen|improv|increas|reduc|modif)\w*(?:(?!\bnot\b|n't)[^.\n]){0,20}"
+     r"\b(?:sav(?:e|es|ing)|Sv)\b|\bcover saves?\b", "cover changes the hit roll, not the save"),
+    (r"\b(?:wors|cover)[^.\n]{0,60}(?:3\+ to 2\+|4\+ to [23]\+|5\+ to [2-4]\+)", "worse means a higher roll is needed"),
+    (r"\bsustained hits\b[^.\n]{0,80}\bfull range", "[SUSTAINED HITS] works at any range"),
+    (r"\btwin-linked\b(?:(?!\bnot\b|n't)[^.\n]){0,60}\bhit rolls?\b", "[TWIN-LINKED] re-rolls wound rolls"),
+    (r"\bcleave\b[^.\n]{0,60}\bignor", "[CLEAVE] adds attacks"),
 ]
 
 

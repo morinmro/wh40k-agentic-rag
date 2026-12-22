@@ -8,7 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from wh40k.agent import Assistant  # noqa: E402
-from wh40k.combat import attack_report, scenario_hints  # noqa: E402
+from wh40k.combat import (attack_report, scenario_hints, stated_weapon_counts,  # noqa: E402
+                          with_stated_counts)
 
 
 def test_hints():
@@ -19,6 +20,8 @@ def test_hints():
         {"distance": 8, "cover": True, "stationary": True}
     assert scenario_hints("A tank shoots Intercessors that are not in cover")  == {}
     assert scenario_hints("Intercessors standing on an objective marker") == {"objective": True}
+    assert scenario_hints("It fires from half distance") == {"half_range": True}
+    assert scenario_hints("It fires from outside half range") == {}
     assert "charged" not in scenario_hints("Assault Intercessors that did not charge fight Boyz")
 
 
@@ -34,6 +37,62 @@ def test_hints_fill_missing_arguments_only():
     assert args["distance_inches"] == 5          # the model's explicit value wins
 
 
+EXTERMINATOR = ("A Leman Russ Exterminator with 3x Heavy Bolters and 1x Exterminator Autocannon fires on a 5-man "
+                "Intercessor Squad from half distance. The Intercessors are in cover. What is the outcome")
+
+
+def test_stated_weapon_counts():
+    counts = lambda q, unit="Leman Russ Exterminator": stated_weapon_counts(q, unit)  # noqa: E731
+    assert counts(EXTERMINATOR) == {"heavy bolter": 3, "exterminator autocannon": 1}
+    assert counts("It fires three heavy bolters, 2 multi-meltas and 1 plasma cannon") == \
+        {"heavy bolter": 3, "multi-melta": 2, "plasma cannon": 1}
+    assert counts("It fires its heavy bolters at 5 Intercessors") == {}
+    assert counts("It scores 3 heavy bolter hits") == {}
+    assert counts("Each with 2 heavy bolters") == {}
+    assert counts("anything", "No Such Unit At All") == {}
+
+
+def test_stated_counts_override_the_model():
+    stated = {"heavy bolter": 3, "exterminator autocannon": 1}
+    fix = lambda *w: with_stated_counts(list(w), stated)  # noqa: E731
+    assert fix("heavy bolter", "exterminator autocannon") == ["3 heavy bolter", "1 exterminator autocannon"]
+    assert fix("1 Heavy Bolters", "lascannon") == ["3 Heavy Bolters", "lascannon"]
+    assert fix("3x heavy bolter") == ["3 heavy bolter"]
+    # listed once per weapon: one entry, with the number spelled out so the default count isn't used for each
+    assert fix("heavy bolter", "heavy bolter", "heavy bolter") == ["3 heavy bolter"]
+    plasma = ["1 plasma cannon - standard", "1 plasma cannon - supercharge"]
+    assert with_stated_counts(plasma, {"plasma cannon": 2}) == plasma
+
+
+def test_reported_exterminator_question():
+    """The model passed ["heavy bolter", "exterminator autocannon"], so only one heavy bolter was fired."""
+    bot = Assistant()
+    bot._question = EXTERMINATOR
+    unit = {"attacker": "Leman Russ Exterminator", "target": "Intercessor Squad", "target_models": 5}
+    report = bot._call_tool("calculate_attack", {**unit, "weapons": ["heavy bolter", "exterminator autocannon"]})
+    assert "3x Heavy bolter" in report and "1x Exterminator autocannon" in report
+    assert "within half range" in report and "HAS benefit of cover" in report
+    assert "on average 2.25 of 5" in report
+    # no weapons passed: asked for them once, then the default loadout is accepted
+    assert '"3 heavy bolter"' in bot._call_tool("calculate_attack", dict(unit))
+    assert "ATTACK CALCULATION" in bot._call_tool("calculate_attack", dict(unit))
+
+
+def test_what_if_keeps_the_weapons():
+    bot = Assistant()
+    bot._question = EXTERMINATOR
+    unit = {"attacker": "Leman Russ Exterminator", "target": "Intercessor Squad", "target_models": 5}
+    bot._last_calc = bot._calculator_summary(
+        bot._call_tool("calculate_attack", {**unit, "weapons": ["heavy bolter", "exterminator autocannon"]}))
+    bot._question = "What if they were not in cover?"
+    for weapons in ({}, {"weapons": ["heavy bolter", "exterminator autocannon"]}):
+        assert "3x Heavy bolter" in bot._call_tool("calculate_attack", {**unit, **weapons}), weapons
+    bot._question = "What if it had 2 heavy bolters?"
+    assert "2x Heavy bolter" in bot._call_tool("calculate_attack", {**unit, "weapons": ["heavy bolter"]})
+    bot._question = "What if a Leman Russ Battle Tank did it?"
+    assert "Lascannon" in bot._call_tool("calculate_attack", {**unit, "attacker": "Leman Russ Battle Tank"})
+
+
 def test_summary_is_verbatim():
     rep = attack_report("Leman Russ Battle Tank", "Intercessor Squad", target_models=5)
     s = Assistant._calculator_summary(rep)
@@ -43,6 +102,25 @@ def test_summary_is_verbatim():
     assert "RESULT: on average 2.20 of 5" in s
     assert "Armoured Spearhead: re-roll hits of 1" in s
     assert "Weapons fired: 1x Lascannon; 1x Leman Russ battle cannon" in s
+
+
+def test_the_calculator_explains_the_result():
+    """The model used to explain the table of averages itself: wounds given as kills, cover "worsening the save"."""
+    bot = Assistant()
+    bot._question = EXTERMINATOR
+    report = bot._call_tool("calculate_attack", {
+        "attacker": "Leman Russ Exterminator", "target": "Intercessor Squad", "target_models": 5,
+        "weapons": ["heavy bolter", "exterminator autocannon"]})
+    text = bot.calc_analyses[-1]["breakdown"]
+    assert "**3x Heavy bolter** destroys **1.12 models**" in text
+    assert "hits on 5+ (BS 4+, made 1 worse by cover)" in text and "saves on 4+ (Sv 3+, AP -1)" in text
+    assert "the median is 2 models destroyed" in text
+    seen = bot._for_model(report)
+    assert text in seen and "RESULT: on average 2.25 of 5" in seen and seen.endswith("</answer_format>")
+    assert "Averages per weapon" not in seen and "Wounds lost: median" not in seen
+    assert "On average, Leman Russ Exterminator destroys 2.25 of the 5 models in Intercessor Squad (4.5 wounds lost), " \
+           "with an 8% chance of destroying all of them." in seen
+    assert bot._for_model("Could not calculate: no such unit") == "Could not calculate: no such unit"
 
 
 def test_questions_that_only_ask_for_facts():

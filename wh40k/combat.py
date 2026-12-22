@@ -1105,6 +1105,52 @@ def _name_in(name: str, names: list[str] | None) -> bool:
     return any(normalize_name(x) and (normalize_name(x) in n or n in normalize_name(x)) for x in (names or []))
 
 
+_NUMBER_WORDS = {w: i for i, w in enumerate(
+    "one two three four five six seven eight nine ten".split(), start=1)}
+
+
+def stated_weapon_counts(text: str, attacker: str, faction: str | None = None) -> dict[str, int]:
+    """How many of the attacker's weapons `text` says there are: "3x Heavy Bolters and two lascannons" ->
+    {"heavy bolter": 3, "lascannon": 2}. Empty when the numbers are per model ("each with 2 ...")."""
+    try:
+        rows = _weapon_rows(_datasheet(attacker, faction)["id"])
+    except LookupError:
+        return {}
+    t = " ".join(normalize_name(re.sub(r"(?<=\d)\s*[x×](?=\s)", " ", text, flags=re.I)).split())
+    if re.search(r"\b(?:each|every|per model|apiece)\b", t):
+        return {}
+    number = r"(\d{1,2}|" + "|".join(_NUMBER_WORDS) + r")"
+    counts: dict[str, int] = {}
+    for key in sorted({_base(r["name"]) for r in rows}, key=len, reverse=True):    # "twin heavy bolter" first
+        name = r"\s+".join(map(re.escape, re.sub(r"s\b", "", key).split()))
+        name = name.replace(r"\s+", r"s?\s+") + r"s?\b"
+        # "3 heavy bolter shots" is not three heavy bolters
+        m = re.search(rf"\b{number}\s+{name}(?!\s+(?:shots?|hits?|attacks?|wounds?|rounds?)\b)", t)
+        if m:
+            counts[key] = int(m[1]) if m[1].isdigit() else _NUMBER_WORDS[m[1]]
+            t = t[:m.start()] + " " + t[m.end():]
+    return {k: n for k, n in counts.items() if n}
+
+
+def with_stated_counts(weapons: list[str], stated: dict[str, int]) -> list[str]:
+    """`weapons` with the numbers from stated_weapon_counts(): ["heavy bolter"] -> ["3 heavy bolter"]."""
+    split = []
+    for spec in weapons:
+        m = re.match(r"\s*(\d+)\s*x?\s+(.+)", spec)
+        qty, name = (int(m[1]), m[2]) if m else (None, spec)
+        split.append((_match(_base(name), list(stated)) if _base(name) else None, qty, name, spec))
+    out, done = [], set()
+    for key, qty, name, spec in split:
+        same = [(q, _wkey(n)) for k, q, n, _ in split if k == key]
+        if key is None or (len({n for _, n in same}) > 1 and all(q for q, _ in same)
+                           and sum(q for q, _ in same) == stated[key]):
+            out.append(spec)            # not mentioned, or split correctly over the weapon's profiles
+        elif key not in done:
+            done.add(key)
+            out.append(f"{stated[key]} {name}")
+    return out
+
+
 def scenario_hints(text: str) -> dict:
     """Situation flags stated in plain English ("charges", "10 inches away", "in cover", "on an objective").
     Used to fill in arguments a language model forgot; deliberately only matches unambiguous phrasing."""
@@ -1127,6 +1173,9 @@ def scenario_hints(text: str) -> dict:
         hints["cover"] = True
     if re.search(r"\bobjective", t):
         hints["objective"] = True
+    if re.search(r"\bhalf (?:of (?:its|their|the) )?(?:range|distance)\b", t) and "distance" not in hints and \
+            not re.search(r"\b(?:not|outside|beyond|over|more than)\b[^.,;]{0,20}\bhalf (?:range|distance)\b", t):
+        hints["half_range"] = True
     return hints
 
 
@@ -1291,6 +1340,151 @@ def _ability_report_lines(entries: list[dict]) -> list[str]:
         lines.append("Abilities that do not apply in this situation:")
         lines += [f"  {x}" for x in groups["not_applicable"][:8]]
     return lines
+
+
+BREAKDOWN_TITLE = "**Breakdown (written by the calculator)**"
+
+
+def _num(x: float) -> str:
+    return f"{x:.2f}" if 0 < x < 1 else f"{x:.1f}".removesuffix(".0")
+
+
+def _count(x: float, one: str, many: str) -> str:
+    n = _num(x)
+    return f"{n} {one if n == '1' else many}"
+
+
+def _needs(table) -> int | None:
+    """Lowest unmodified roll that succeeds."""
+    return next((r for r in range(2, 7) if table[r]), None)
+
+
+def _roll_lines(w: Weapon, target: Target, sit: Situation) -> tuple[str, list[str]]:
+    """What one weapon needed to roll and why, and what its abilities did: read from the same tables the
+    simulation uses, so the words can't disagree with the numbers."""
+    cfg, kw = _weapon_config(w, target, sit), target.keywords
+    ranged = w.kind == "Ranged"
+    each = "each weapon" if w.count > 1 else "the weapon"
+    rerolls = {"ones": ", re-rolling 1s", "failed": ", re-rolling failures"}
+
+    if cfg["torrent"]:
+        hit = "hits automatically ([TORRENT])"
+    else:
+        why = [f"{'BS' if ranged else 'WS'} {w.skill}+" if w.skill else "no skill value"]
+        if ranged and (sit.cover or sit.indirect):
+            why.append("[IGNORES COVER], so cover has no effect" if w.has("ignores cover", kw)
+                       else "made 1 worse by cover")
+        if sit.hit_mod:
+            why.append(f"{sit.hit_mod:+d} to the roll")
+        if ranged and sit.stationary and sit.phase == "shooting" and w.has("heavy", kw):
+            why.append("+1 to the roll from [HEAVY]")
+        if ranged and sit.indirect:
+            why.append(f"indirect fire: rolls of 1-{3 if sit.stationary else 5} always miss")
+        hit = f"hits on {_needs(cfg['hit_table'])}+ ({', '.join(why)})"
+        if cfg["hit_reroll"]:
+            hit += rerolls.get(sit.reroll_hits, "")
+
+    why = [f"S{w.strength + sit.strength_mod} against T{target.toughness}"]
+    if sit.wound_mod:
+        why.append(f"{sit.wound_mod:+d} to the roll")
+    if sit.charged and w.has("lance", kw):
+        why.append("+1 to the roll from [LANCE]")
+    anti = w.anti_threshold(kw)
+    if anti < 6:
+        why.append(f"[ANTI] makes {anti}+ a critical wound")
+    wound = f"wounds on {_needs(cfg['wound_table'])}+ ({', '.join(why)})"
+    if cfg["wound_reroll"]:
+        wound += rerolls["failed"] + " ([TWIN-LINKED])" if w.has("twin-linked", kw) else rerolls[sit.reroll_wounds]
+
+    ap = w.ap + sit.ap_mod
+    saves: dict[str, list[str]] = {}
+    for g, row in zip(target.groups, cfg["save_tables"]):
+        need = _needs([not x for x in row])
+        by_invuln = g.invuln is not None and need == g.invuln and g.invuln < g.save - ap - sit.save_mod
+        why = f"{g.invuln}+ invulnerable save" if by_invuln else f"Sv {g.save}+, AP {ap}" + \
+            (f", {sit.save_mod:+d} to the roll" if sit.save_mod else "")
+        text = (f"the target saves on {need}+" if need else "the target gets no save") + f" ({why})"
+        if g.fnp:
+            text += f", then ignores each wound on {g.fnp}+ (Feel No Pain)"
+        saves.setdefault(text, []).append(g.name)
+    save = "; ".join(saves) if len(saves) == 1 else "; ".join(
+        text.replace("the target", " and ".join(names), 1)
+        .replace(" saves on ", " save on " if len(names) > 1 else " saves on ", 1)
+        .replace(" gets no ", " get no " if len(names) > 1 else " gets no ", 1) for text, names in saves.items())
+
+    does = []
+    if sit.attacks_mod:
+        does.append(f"{sit.attacks_mod:+d} attacks for {each}")
+    if (rf := w.has("rapid fire", kw)):
+        does.append(f"[RAPID FIRE {rf.value}] adds {rf.value} attacks for {each} at half range" if cfg["half"]
+                    else f"[RAPID FIRE {rf.value}] adds nothing: not within half range")
+    for name in ("blast", "cleave"):
+        a = w.has(name, kw)
+        if a and (ranged or name == "cleave"):
+            n = (_int(a.value, 1) if a.value else 1) * (target.models // 5)
+            does.append(f"[{str(a).upper()}] adds {n} attack{'s' if n != 1 else ''} for {each} "
+                        f"({target.models} models in the target)" if n else
+                        f"[{str(a).upper()}] adds nothing: fewer than 5 models in the target")
+    crit = f"{sit.crit_hit_on}+" if sit.crit_hit_on < 6 else "6"
+    if cfg["sustained"] is not None and not cfg["torrent"]:
+        does.append(f"[SUSTAINED HITS]: each hit roll of {crit} scores {cfg['sustained']} extra")
+    if cfg["lethal"] and not cfg["torrent"]:
+        does.append(f"[LETHAL HITS]: each hit roll of {crit} wounds without a wound roll")
+    if cfg["dev"]:
+        does.append("[DEVASTATING WOUNDS]: critical wounds become mortal wounds with no save, for one model at most each")
+    if (m := w.has("melta", kw)):
+        does.append(f"[MELTA {m.value}] adds {m.value} damage at half range" if cfg["half"]
+                    else f"[MELTA {m.value}] adds nothing: not within half range")
+    if sit.damage_mod:
+        does.append(f"{sit.damage_mod:+d} damage for each attack")
+    return f"{hit}; {wound}; {save}", does
+
+
+def breakdown(weapons: list[Weapon], sits: list[Situation], target: Target, res: dict, entries: list[dict]) -> str:
+    """The result in plain English. A small language model gets this wrong when it has to explain the figures
+    itself (wounds reported as kills, cover said to change the save)."""
+    out = [BREAKDOWN_TITLE]
+    for w, sit, pw in zip(weapons, sits, res["per_weapon"]):
+        rolls, does = _roll_lines(w, target, sit)
+        get = lambda k, one, many: _count(pw.get(k, 0), one, many)  # noqa: E731
+        mortal = f", plus {get('mortal', 'mortal wound', 'mortal wounds')}" if pw.get("mortal") else ""
+        out.append(f"- **{w.count}x {w.name}** destroys **{pw.get('kills', 0):.2f} models** on average: "
+                   f"{get('attacks', 'attack', 'attacks')} → {get('hits', 'hit', 'hits')} → "
+                   f"{get('wounds', 'wound', 'wounds')} → {_num(pw.get('unsaved', 0))} not saved{mortal} → "
+                   f"{get('damage', 'wound lost', 'wounds lost')}.")
+        out.append(f"  - Rolls: {rolls}.")
+        if does:
+            out.append(f"  - Weapon effects: {'; '.join(does)}.")
+    dist, n = res["killed_dist"], target.models
+    low, mid, high = (percentile(dist, p) for p in (0.1, 0.5, 0.9))
+    if n > 1:
+        out.append(f"- **Spread:** the median is {mid} model{'s' if mid != 1 else ''} destroyed, and 80% of results are "
+                   f"between {low} and {high}. Chance of destroying all {n}: {dist.get(n, 0):.0%}; "
+                   f"none: {dist.get(0, 0):.0%}.")
+    else:
+        low, mid, high = (percentile(res["wounds_lost_dist"], p) for p in (0.1, 0.5, 0.9))
+        out.append(f"- **Spread:** the target loses {_num(res['mean_wounds_lost'])} of its {target.groups[0].wounds} "
+                   f"wounds on average (median {mid}), and 80% of results are between {low} and {high}. "
+                   f"Chance of destroying it: {dist.get(1, 0):.0%}.")
+    applied = [f"{e['ability']} ({e['effects']})" for e in entries if e["status"] == "applied"]
+    for kind in ("hits", "wounds"):         # re-rolling every failure replaces re-rolling 1s
+        if any(f"re-roll {kind} (failed)" in a for a in applied):
+            applied = [a for a in applied if not a.endswith(f"(re-roll {kind} of 1)")]
+    if applied:
+        out.append(f"- **Unit abilities included:** {'; '.join(dict.fromkeys(applied))}.")
+    return "\n".join(out)
+
+
+def headline(attacker: str, target: Target, res: dict) -> str:
+    """The result in one sentence."""
+    n, killed, lost = target.models, res["mean_killed"], _num(res["mean_wounds_lost"])
+    p = f"{res['killed_dist'].get(n, 0):.0%}"
+    wipe = f"{'an' if p[0] == '8' or p in ('11%', '18%') else 'a'} {p} chance of destroying "
+    if n == 1:
+        return (f"On average, {target.name} loses {lost} of its {target.groups[0].wounds} wounds to {attacker}, "
+                f"with {wipe}it.")
+    return (f"On average, {attacker} destroys {killed:.2f} of the {n} models in {target.name} "
+            f"({lost} wounds lost), with {wipe}all of them.")
 
 
 def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None, attacker_faction: str | None = None,
@@ -1464,6 +1658,7 @@ def attack_analysis(attacker: str, target: str, weapons: list[str] | None = None
     at_least_map = {k: sum(v for kk, v in dist.items() if kk >= k) for k in range(1, tgt.models + 1)}
     return {
         "ok": True, "error": "", "report": "\n".join(lines),
+        "breakdown": breakdown(ws, sits, tgt, res, entries), "headline": headline(att_name + led, tgt, res),
         "phase": sit.phase, "trials": res["trials"],
         "attacker": att_name, "attacker_models": att_n,
         "attacker_leader": lead_name, "attacker_leader_models": lead_n,

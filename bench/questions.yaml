@@ -190,6 +190,14 @@
   expect_number: {pattern: 'on average ([\d.]+) of 5', value: 2.82, tolerance: 0.1}
   expect_tools: [calculate_attack]
 
+- id: scenario-stated-weapons
+  category: scenario
+  question: A Leman Russ Exterminator with 3x Heavy Bolters and 1x Exterminator Autocannon fires on a 5-man Intercessor Squad from half distance. The Intercessors are in cover. What is the outcome
+  expected: About 2.25 models on average, with all three heavy bolters fired (one heavy bolter gives 1.52).
+  expect_number: {pattern: 'on average ([\d.]+) of 5', value: 2.25, tolerance: 0.1}
+  must_include: ['3x Heavy bolter', '1x Exterminator autocannon']
+  expect_tools: [calculate_attack]
+
 # ------------------------------------------------------------------ conversations (several questions in one chat)
 # Every other case starts a new chat, so none of them noticed answers being cut off once the lookups from earlier
 # questions had filled the context window.

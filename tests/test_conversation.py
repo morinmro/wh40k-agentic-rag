@@ -206,6 +206,30 @@ def test_what_if_reruns_the_calculator(make_bot, monkeypatch):
     assert answer.startswith("Now 1.5.") and "RESULT: on average 1.47" in answer
 
 
+def test_breakdown_is_added_to_the_answer(make_bot, monkeypatch):
+    report = "ATTACK CALCULATION\nRESULT: on average 1.47 of 5"
+
+    def calculate(**_):
+        agent._LAST_ANALYSIS.value = {"report": report, "headline": "1.5 die.", "breakdown": agent.combat.BREAKDOWN_TITLE + "\n- Hits on 5+."}
+        return report
+    monkeypatch.setitem(agent.TOOLS, "calculate_attack", calculate)
+    call = [ollama.Message.ToolCall(function=ollama.Message.ToolCall.Function(name="calculate_attack", arguments={}))]
+    replies, seen = iter([("", call), ("1.5 die.", None), ("Because of cover.", None)]), []
+
+    def chat(messages, **kwargs):
+        seen.append([m["content"] for m in messages])
+        text, calls = next(replies)
+        return iter([SimpleNamespace(message=ollama.Message(role="assistant", content=text, tool_calls=calls),
+                                     done_reason="stop", prompt_eval_count=3000)])
+    bot = make_bot([])
+    bot.client = SimpleNamespace(chat=chat)
+    head, calc = bot.ask("First").split("\n---\nCalculator output (exact figures):\n")
+    assert head.startswith("1.5 die.") and "Hits on 5+." in head and "answer_format" not in head
+    assert "RESULT" in calc
+    follow_up = bot.ask("Why so few?")
+    assert "Hits on 5+." in seen[-1][-1] and "Hits on 5+." not in follow_up
+
+
 def test_new_conversation_forgets_everything(make_bot):
     bot = make_bot(["One.", "Two."])
     bot.ask("First")

@@ -283,6 +283,8 @@ def test_sources_ignore_calculator_numbers():
            "RESULT: on average 11.08 of 20 models destroyed")
     md = L.sources_markdown(PLAIN, ans)
     assert "06.02" in md and "11.08" not in md
+    ans = "See Core Rules 06.02.\n\n**Breakdown (written by the calculator)**\n- destroys **13.08 models**"
+    assert "13.08" not in L.sources_markdown(PLAIN, ans)
     assert "No rules sections" in L.sources_markdown(PLAIN, "No citations here.")
 
 

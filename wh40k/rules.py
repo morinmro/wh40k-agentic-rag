@@ -94,7 +94,7 @@ def cited_sources(answer: str) -> list[dict]:
     index, plus Rules Updates headings quoted by name. The appended calculator output is ignored (its numbers,
     e.g. "11.08 of 20", can look like section numbers)."""
     chunks, *_ = _index()
-    text = answer.split("Calculator output (exact figures)")[0]
+    text = answer.split("Calculator output (exact figures)")[0].split("**Breakdown (written by the calculator)**")[0]
     known = {c["section"] for c in chunks if c["section"]}
     out, seen = [], set()
     for ref in SECTION_REF.findall(text):
