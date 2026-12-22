@@ -46,6 +46,23 @@ def test_datasheet_lookup():
     assert "Pulse carbine | 24 | 1 | 4+ |" in text
 
 
+def test_dice_values_explained():
+    """Seen in the benchmark: "D6+3 (roll 3d6 and add 3)"."""
+    note = json.loads(demo_python("""
+        import json
+        from wh40k import stats
+        print(json.dumps([stats._dice_note(["D6+3", "1", "D6", "D6+3", None, "-", "2D6", "2D3+1"]),
+                          stats._dice_note(["1", "D3"]),
+                          stats.unit_datasheet("Bastion Tank"), stats.unit_datasheet("Warden Line Squad")]))
+    """))
+    assert note[0] == ("D6+3 = roll one D6, then add 3 to the result (4 to 9, average 6.5); "
+                       "2D6 = roll two D6 and add them together (2 to 12, average 7); "
+                       "2D3+1 = roll two D3 and add them together, then add 1 to the result (3 to 7, average 5)")
+    assert note[1] == ""
+    assert "DICE VALUES: D6+3 = roll one D6, then add 3 to the result (4 to 9, average 6.5)" in note[2]
+    assert "DICE VALUES" not in note[3]
+
+
 def test_unit_sizes_and_detachment():
     out = json.loads(demo_python("""
         import json

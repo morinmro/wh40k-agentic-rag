@@ -163,6 +163,27 @@ def _skill(v) -> str | None:
     return f"{s}+" if s.isdigit() else (v if s else None)
 
 
+_DICE = re.compile(r"(\d*)D(\d+)(?:\+(\d+))?", re.I)
+_COUNT_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
+
+
+def _dice_note(values) -> str:
+    """Spell out the dice values in `values`: "D6+3 = roll one D6, then add 3 to the result (4 to 9, average 6.5)".
+    Without it the model sometimes explains D6+3 as "roll 3D6 and add 3". Plain D3/D6 and fixed numbers are skipped."""
+    out = {}
+    for v in values:
+        m = _DICE.fullmatch(str(v or "").strip())
+        if not m or not (m[1] or m[3]):
+            continue
+        n, sides, add = int(m[1] or 1), int(m[2]), int(m[3] or 0)
+        text = f"roll {_COUNT_WORDS.get(n, n)} D{sides}" + (" and add them together" if n > 1 else "")
+        if add:
+            text += f", then add {add} to the result"
+        average = n * (sides + 1) / 2 + add
+        out.setdefault(m[0].upper(), f"{m[0].upper()} = {text} ({n + add} to {n * sides + add}, average {average:g})")
+    return "; ".join(out.values())
+
+
 def unit_datasheet(name: str, faction: str | None = None, include_ability_text: bool = True) -> str:
     """Full datasheet for a unit as plain text."""
     best, alternatives = _resolve_unit(name, faction)
@@ -192,6 +213,9 @@ def unit_datasheet(name: str, faction: str | None = None, include_ability_text: 
             parts.append(f"{kind.upper()} WEAPONS:\n" + _fmt_table(
                 ws, ["name", "range", "A", "BS_WS", "S", "AP", "D", "description"],
                 ["Weapon", "Range", "A", "BS" if kind == "Ranged" else "WS", "S", "AP", "D", "Abilities"]))
+    dice = _dice_note(w[col] for w in weapons for col in ("A", "D"))
+    if dice:
+        parts.append("DICE VALUES: " + dice)
 
     abil = _rows("SELECT * FROM unit_abilities WHERE datasheet_id = ? ORDER BY CAST(line AS INT)", (did,))
     if abil:
