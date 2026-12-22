@@ -20,7 +20,7 @@ def passed(case_id, answer, tools=()):
 
 def test_question_file_is_valid():
     assert len(CASES) >= 20
-    assert {c["category"] for c in CASES.values()} == {"lookup", "sql", "rules", "scenario"}
+    assert {c["category"] for c in CASES.values()} == {"lookup", "sql", "rules", "scenario", "conversation"}
 
 
 # The answer the user reported (wrong: "0 models will be revived")
@@ -39,6 +39,13 @@ Only Death Korps Troopers can be revived. If the unit does not have any medi-pac
 def test_krieg_wrong_answer_fails_right_answer_passes():
     assert not passed("krieg-revive", KRIEG_WRONG)
     assert passed("krieg-revive", KRIEG_RIGHT)
+
+
+def test_cut_off_answer_fails():
+    from wh40k.agent import INCOMPLETE_NOTE
+    good = "T11, 13 wounds."
+    assert passed("conversation-follow-up", good)
+    assert not passed("conversation-follow-up", good + "\n\n" + INCOMPLETE_NOTE)
 
 
 def test_necron_text_comparison_bug_fails():

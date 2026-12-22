@@ -16,6 +16,17 @@ MAX_TOOL_ROUNDS = 6
 MAX_TOOL_CHARS = 7000
 MAX_NUDGES = 2
 
+# The context window holds the instructions, the conversation, every lookup AND the answer being written. When it
+# fills up, Ollama ends the answer mid-sentence (done_reason "length") or silently drops the oldest messages, so
+# the assistant keeps its own account of the space (see Assistant._make_room).
+ANSWER_ROOM = min(2500, NUM_CTX // 7)       # tokens kept free for the answer
+THINK_ROOM = NUM_CTX // 3                   # ... when the model also writes its reasoning
+HISTORY_CHARS = 12000                       # earlier questions and answers kept in a conversation
+MIN_RESULT_CHARS = 1200                     # a lookup result is never shortened below this
+
+INCOMPLETE_NOTE = ("**This answer is incomplete:** the model ran out of room while writing it. Ask about fewer things "
+                   "at once, or start a new conversation.")
+
 _ANNOUNCE = re.compile(r"\b(?:let me|i'll|i will|i need to|now i(?:'ll| will)?|next,? i(?:'ll| will)?)\s+"
                        r"(?:now\s+)?(?:search|look|check|call|find|fetch|get|calculate|query|run|use)\b", re.I)
 
@@ -299,10 +310,57 @@ class Assistant:
         self._question, self._calc_reports, self._emit = "", [], (lambda e: None)
         self.calc_analyses = []
         self._defined = set()
+        self.incomplete = False     # the last answer was cut off, even after a retry
         self.reset()
 
     def reset(self):
+        self._turns: list[tuple[str, str]] = []     # earlier (question, answer) pairs
+        self._last_calc = ""                        # calculator figures behind the latest answer
+        self._last_units = ""                       # units named in the latest question that named any
+        self._start_conversation()
+
+    def _start_conversation(self):
+        """The messages a new question starts from: instructions plus earlier questions and answers. Lookup results
+        from earlier questions are left out: they fill the context window within a few questions, and the model can
+        look things up again."""
         self.messages = [{"role": "system", "content": (DEMO_NOTE if DEMO else "") + SYSTEM_PROMPT + stats.schema_hint()}]
+        kept, room = [], HISTORY_CHARS
+        for question, answer in reversed(self._turns):
+            room -= len(question) + len(answer)
+            if room < 0:
+                break
+            kept.append((question, answer))
+        for question, answer in reversed(kept):
+            self.messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+        self._current = len(self.messages)      # where the current question's messages start
+        self._measured = (2000, 0)              # (tokens, characters) last measured; 2000 = the tool definitions
+
+    @staticmethod
+    def _chars(m) -> int:
+        """Size of one message (our own are dicts, the model's are ollama.Message)."""
+        return len(m["content"] or "") + (len(str(m["tool_calls"])) if m.get("tool_calls") else 0)
+
+    def _tokens(self) -> float:
+        """Estimated size of the next prompt: the last measured size, plus or minus what changed since. Datasheet
+        tables take about 2.6 characters per token and prose 3.5; use whichever overestimates."""
+        tokens, chars = self._measured
+        change = sum(map(self._chars, self.messages)) - chars
+        return tokens + change / (2.6 if change > 0 else 3.5)
+
+    def _make_room(self, limit: float, shorten: bool = False) -> bool:
+        """Bring the prompt under `limit` tokens by dropping the oldest earlier questions and, with `shorten`, by
+        halving the longest lookup results. Returns whether it fits."""
+        while self._tokens() > limit and self._current > 1:
+            del self.messages[1:3]
+            self._current -= 2
+        while shorten and self._tokens() > limit:
+            results = [m for m in self.messages if m["role"] == "tool" and len(m["content"]) > MIN_RESULT_CHARS]
+            if not results:
+                break
+            longest = max(results, key=lambda m: len(m["content"]))
+            longest["content"] = longest["content"][:max(len(longest["content"]) // 2, MIN_RESULT_CHARS - 50)] + \
+                "\n...[shortened to make room]"
+        return self._tokens() <= limit
 
     def _apply_scenario_hints(self, args: dict) -> list[str]:
         """Fill in calculate_attack arguments that the question states but the model left out."""
@@ -369,15 +427,24 @@ class Assistant:
                 keep += block
         return "\n".join(keep)
 
-    def _chat(self, allow_tools: bool, emit) -> "ollama.Message":
-        """One model call. With streaming on, partial text is emitted as "answer_delta" events (the text so far);
-        if the round turns out to be a tool call, a "draft_clear" event tells listeners to drop that text."""
+    def _chat(self, allow_tools: bool, emit, think: bool) -> "tuple[ollama.Message, bool]":
+        """One model call: (message, whether it was cut off because the context window was full). With streaming on,
+        partial text is emitted as "answer_delta" events (the text so far); if the round turns out to be a tool call,
+        a "draft_clear" event tells listeners to drop that text."""
+        sent = sum(map(self._chars, self.messages))
+
+        def finish(message, last):
+            if last is not None and last.prompt_eval_count:
+                self._measured = (last.prompt_eval_count, sent)
+            return message, last is not None and last.done_reason == "length"
         kwargs = dict(model=self.model, messages=self.messages,
                       tools=list(TOOLS.values()) if allow_tools else None,
-                      think=self.think, options={"num_ctx": NUM_CTX, "temperature": 0.2})
+                      think=think, options={"num_ctx": NUM_CTX, "temperature": 0.2})
         if not self.stream:
-            return self.client.chat(**kwargs).message
+            response = self.client.chat(**kwargs)
+            return finish(response.message, response)
         content, thinking, calls = [], [], []
+        chunk = None
         for chunk in self.client.chat(stream=True, **kwargs):
             m = chunk.message
             if m.thinking:
@@ -389,8 +456,8 @@ class Assistant:
                 calls.extend(m.tool_calls)
         if calls and content:
             emit(Event("draft_clear", ""))
-        return ollama.Message(role="assistant", content="".join(content), thinking="".join(thinking) or None,
-                              tool_calls=calls or None)
+        return finish(ollama.Message(role="assistant", content="".join(content),
+                                     thinking="".join(thinking) or None, tool_calls=calls or None), chunk)
 
     def ask(self, question: str, on_event: Callable[[Event], None] | None = None) -> str:
         emit = on_event or (lambda e: None)
@@ -400,6 +467,8 @@ class Assistant:
         self.calc_analyses: list[dict] = []     # structured calculator results for this question (for the GUI)
         self._defined: set[str] = set()
         self._final_prompted = False
+        self.incomplete = False
+        self._start_conversation()
         self._scenario = _is_attack_scenario(question)
         content = question
         units = stats.units_mentioned(question)
@@ -407,6 +476,11 @@ class Assistant:
             listing = "; ".join(f"{n} ({', '.join(f)})" for n, f in units)
             content += (f"\n\n<units_mentioned>{listing}. Look these up with get_unit_datasheet: it shows stats, "
                         f"weapons, abilities, keywords, wargear, points, CAN LEAD and CAN BE LED BY.</units_mentioned>")
+            self._last_units = listing
+        elif self._last_units:
+            content += (f"\n\n<units_discussed_before>{self._last_units}. If the question says \"that unit\", \"it\", "
+                        f"\"they\" or similar, it means these: look them up with get_unit_datasheet instead of asking "
+                        f"which unit is meant.</units_discussed_before>")
         dets = stats.detachments_mentioned(question)
         if dets:
             listing = "; ".join(f"{n} ({', '.join(f)})" for n, f in dets)
@@ -418,20 +492,41 @@ class Assistant:
         if self.prefetch:
             ctx = rules.rules_context(question, k=self.prefetch)
             content += f"\n\n<prefetched_rules>\n{ctx}\n</prefetched_rules>"
+        if self._turns:
+            content += ("\n\n<note>Lookup results from earlier questions are no longer shown. Look up again anything "
+                        "you need for this question; do not answer from memory.</note>")
+            if self._last_calc:
+                content += f"\n\n<previous_calculation>\n{self._last_calc}\n</previous_calculation>"
         self.messages.append({"role": "user", "content": content})
 
         nudges = 0
-        for round_no in range(MAX_TOOL_ROUNDS + 1 + MAX_NUDGES):
-            allow_tools = round_no - nudges < MAX_TOOL_ROUNDS
+        think, retried = self.think, False
+        for round_no in range(MAX_TOOL_ROUNDS + 2 + MAX_NUDGES):
+            limit = NUM_CTX - (THINK_ROOM if think else ANSWER_ROOM)
+            # Stop looking things up while there is still room to answer (the first round is always allowed)
+            fits = self._make_room(limit)
+            allow_tools = round_no - nudges < MAX_TOOL_ROUNDS and not retried and (fits or round_no == 0)
             if not allow_tools and not self._final_prompted:
                 # Out of tool rounds: say so explicitly, otherwise the model announces another lookup and stops.
                 self._final_prompted = True
                 self.messages.append({"role": "user", "content":
                                       "No more lookups are available. Answer the question now using only the "
                                       "information already gathered above; say clearly if something is uncertain."})
-            msg = self._chat(allow_tools, emit)
+            if not allow_tools:
+                self._make_room(limit, shorten=True)
+            msg, cut_off = self._chat(allow_tools, emit, think)
             if msg.thinking:
                 emit(Event("thinking", msg.thinking))
+            if cut_off and not msg.tool_calls:
+                if not retried:
+                    # Out of room mid-answer: drop the partial text, free a good part of the window and answer again,
+                    # without the reasoning, which takes up most of the room when it is on.
+                    retried, think = True, False
+                    emit(Event("draft_clear", ""))
+                    emit(Event("tool_call", "the answer ran out of room; making space and answering again", "agent"))
+                    self._make_room(NUM_CTX * 0.6, shorten=True)
+                    continue
+                self.incomplete = True
             self.messages.append(msg)
             if not msg.tool_calls and nudges < MAX_NUDGES and allow_tools and self._scenario \
                     and not self._calc_reports:
@@ -453,9 +548,12 @@ class Assistant:
                 continue
             if not msg.tool_calls:
                 answer = (msg.content or "").strip()
-                if self._calc_reports:
-                    answer += "\n\n---\nCalculator output (exact figures):\n" + \
-                              "\n\n".join(self._calculator_summary(r) for r in self._calc_reports[-2:])
+                self._turns.append((question, answer))
+                self._last_calc = "\n\n".join(self._calculator_summary(r) for r in self._calc_reports[-2:])
+                if self.incomplete:
+                    answer += "\n\n" + INCOMPLETE_NOTE
+                if self._last_calc:
+                    answer += "\n\n---\nCalculator output (exact figures):\n" + self._last_calc
                 emit(Event("answer", answer))
                 return answer
             for call in msg.tool_calls:

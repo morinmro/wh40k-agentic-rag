@@ -3,8 +3,9 @@
 # Every expected answer below was checked against the source data or rules text (not against model output).
 # Add your own cases at the end. Fields:
 #   id                unique short name
-#   category          lookup | sql | rules | scenario   (used for filtering and per-category scores)
+#   category          lookup | sql | rules | scenario | conversation   (used for filtering and per-category scores)
 #   question          exactly what is asked
+#   after             optional list of questions asked first in the same conversation (their answers aren't graded)
 #   expected          the correct answer in words (for humans reading the report; not graded)
 #   must_include      list of regexes (case-insensitive) that must ALL appear in the answer.
 #                     An item can itself be a list: then ANY ONE of those regexes is enough.
@@ -187,6 +188,49 @@
   question: A Leman Russ Battle Tank shoots 5 Intercessors who are standing on an objective marker the tank's army does not control. How many Intercessors die?
   expected: About 2.8 on average - Armoured Spearhead's full hit re-roll applies on the objective.
   expect_number: {pattern: 'on average ([\d.]+) of 5', value: 2.82, tolerance: 0.1}
+  expect_tools: [calculate_attack]
+
+# ------------------------------------------------------------------ conversations (several questions in one chat)
+# Every other case starts a new chat, so none of them noticed answers being cut off once the lookups from earlier
+# questions had filled the context window.
+- id: conversation-long
+  category: conversation
+  after:
+    - What is the profile of the Leman Russ battle cannon?
+    - How do I revive Death Korps of Krieg models with a medi-pack?
+    - What does the Gladius Task Force detachment do?
+  question: "Compare the Hive Tyrant and the Warboss in detail: stats, weapons and abilities."
+  expected: >
+    A complete comparison. Hive Tyrant T10 W10 with a monstrous bonesword and lash whip; Warboss T6 W6 with a
+    power klaw or kustom choppa, and its Might Is Right ability.
+  must_include: ['bonesword', ['power klaw', 'kustom choppa'], 'Might Is Right', '(?<!\d)10(?!\d)', '(?<!\d)6(?!\d)']
+  expect_tools: [get_unit_datasheet]
+
+- id: conversation-follow-up
+  category: conversation
+  after:
+    - What is the profile of the Leman Russ battle cannon?
+  question: What Toughness does that tank have, and how many wounds?
+  expected: Leman Russ Battle Tank - T11, 13 wounds. The unit has to be worked out from the earlier question.
+  must_include: ['(?<!\d)11(?!\d)', '(?<!\d)13(?!\d)']
+
+- id: conversation-that-unit
+  category: conversation
+  after:
+    - "Compare the Hive Tyrant and the Warboss in detail: stats, weapons and abilities."
+    - And which stratagems would help the Warboss?
+  question: What is that unit's Toughness?
+  expected: Warboss - Toughness 6 ("that unit" is the one named last).
+  must_include: ['warboss', '(?<!\d)6(?!\d)']
+  must_not_include: ['(?:which|what) unit\W+(?:you|are|do)']   # seen: asked which unit was meant
+
+- id: conversation-what-if
+  category: conversation
+  after:
+    - A Leman Russ Battle Tank fires on a 5-man squad of Intercessors. Describe the outcome.
+  question: What if the Intercessors were in cover?
+  expected: About 1.47 models on average instead of 2.20 (cover worsens BS by 1).
+  expect_number: {pattern: 'RESULT: on average ([\d.]+) of 5', value: 1.47, tolerance: 0.1}
   expect_tools: [calculate_attack]
 
 # ------------------------------------------------------------------ your own questions

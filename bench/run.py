@@ -3,7 +3,8 @@
     python bench/run.py                          # all questions, current default model/settings
     python bench/run.py --think                  # same with the model's reasoning mode
     python bench/run.py -m qwen3.5:27b --ctx 8192
-    python bench/run.py --category rules         # only one category (lookup / sql / rules / scenario)
+    python bench/run.py --category rules         # only one category (lookup / sql / rules / scenario /
+                                                 # conversation)
     python bench/run.py --ids krieg-revive,core-cp --repeat 3
     python bench/run.py --compare bench/results/A.json bench/results/B.json
     python bench/run.py --demo                   # the invented demo dataset and demo/questions.yaml
@@ -45,6 +46,9 @@ def load_cases(path: Path) -> list[dict]:
     return cases
 
 
+CUT_OFF = "This answer is incomplete:"      # how the assistant marks an answer it ran out of room for
+
+
 def _search(pattern: str, text: str):
     return re.search(pattern, text, re.I | re.S)
 
@@ -75,6 +79,8 @@ def grade(case: dict, answer: str, tools_called: list[str]) -> list[dict]:
     for tool in case.get("expect_tools", []):
         results.append({"check": f"called {tool}", "passed": tool in tools_called,
                         "detail": "" if tool in tools_called else f"tools: {', '.join(tools_called) or 'none'}"})
+    if CUT_OFF in answer:       # only listed when it happens, so scores stay comparable with older runs
+        results.append({"check": "answer is complete", "passed": False, "detail": "ran out of room"})
     return results
 
 
@@ -122,6 +128,9 @@ def run(cases: list[dict], model: str, think: bool, repeat: int) -> tuple[list[d
             print(f"[{n}/{total}] {case['id']}" + (f" (run {rep + 1})" if repeat > 1 else ""), end=" ", flush=True)
             t0 = time.time()
             try:
+                for earlier in case.get("after", []):       # the conversation so far; not graded or timed
+                    bot.ask(earlier)
+                    t0 = time.time()
                 answer = bot.ask(case["question"], on_event)
                 error = ""
             except Exception as e:     # keep going: a crash is a failed case, not a failed benchmark
@@ -134,7 +143,7 @@ def run(cases: list[dict], model: str, think: bool, repeat: int) -> tuple[list[d
             passed = all(c["passed"] for c in checks) and not error
             print(f"{'PASS' if passed else 'FAIL'} {score:.0%} {secs:.0f}s")
             records.append({"id": case["id"], "category": case["category"], "run": rep + 1,
-                            "question": case["question"], "expected": case.get("expected", ""),
+                            "question": case["question"], "after": case.get("after", []), "expected": case.get("expected", ""),
                             "answer": answer, "error": error, "tools": tools, "seconds": round(secs, 1),
                             "checks": checks, "score": score, "passed": passed})
     meta = {"model": model, "think": think, "num_ctx": NUM_CTX, "gpu": gpu, "repeat": repeat,
@@ -164,7 +173,7 @@ def write_reports(records, meta, label) -> Path:
         if r["passed"]:
             continue
         md += [f"### {r['id']} ({r['category']}, {r['score']:.0%}, {r['seconds']}s)",
-               f"**Q:** {r['question']}", "", f"**Expected:** {r['expected']}", ""]
+               *(f"*Asked before:* {q}" for q in r.get("after", [])), f"**Q:** {r['question']}", "", f"**Expected:** {r['expected']}", ""]
         md += [f"- ✗ {c['check']} {('— ' + c['detail']) if c['detail'] else ''}" for c in r["checks"] if not c["passed"]]
         if r["error"]:
             md.append(f"- ✗ error: {r['error']}")
